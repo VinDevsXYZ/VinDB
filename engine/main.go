@@ -288,21 +288,8 @@ func build(dir string, in Input) error {
 	w := bufio.NewWriter(data)
 	var off int64
 	write := func(s string) error { n, e := w.WriteString(s); off += int64(n); return e }
-	header := []string{}
-	for _, k := range ix.Fields {
-		if ident.MatchString(k) {
-			header = append(header, k)
-		} else {
-			header = append(header, encode(k))
-		}
-	}
-	if e = write("# VDON 2\n" + ix.Collection + "(" + strings.Join(header, ", ") + ")\n"); e != nil {
+	if e = write(vdonHeader(ix)); e != nil {
 		return e
-	}
-	for i, t := range ix.Dictionary {
-		if e = write("^" + strconv.Itoa(i+2) + " = " + t + "\n"); e != nil {
-			return e
-		}
 	}
 	for i, a := range rows {
 		f := []string{}
@@ -413,8 +400,13 @@ func openDB(dir string) (*DB, error) {
 	}
 	defer f.Close()
 	var sealed SealedIndex
-	if e = json.NewDecoder(f).Decode(&sealed); e != nil {
+	dec := json.NewDecoder(f)
+	if e = dec.Decode(&sealed); e != nil {
 		return nil, e
+	}
+	var trailing any
+	if e = dec.Decode(&trailing); e != io.EOF {
+		return nil, fmt.Errorf("unexpected trailing index data")
 	}
 	if sha256.Sum256(sealed.Payload) != sealed.Hash {
 		return nil, fmt.Errorf("index checksum mismatch")
@@ -549,51 +541,12 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	if args[0] == "profile-reads" {
 		return d.profileReads(in, out)
 	}
-	if args[0] == "export" {
-		type ordered struct {
-			id     string
-			offset int64
-		}
-		keys := []ordered{}
-		for i := 0; i < buckets; i++ {
-			m, e := d.bucket(byte(i))
-			if e != nil {
-				return e
-			}
-			for k, r := range m {
-				keys = append(keys, ordered{k, r.Offset})
-			}
-		}
-		sort.Slice(keys, func(i, j int) bool { return keys[i].offset < keys[j].offset })
-		rows := make([]Record, 0, len(keys))
-		for _, k := range keys {
-			r, e := d.get(k.id)
-			if e != nil {
-				return e
-			}
-			if r == nil {
-				return fmt.Errorf("missing index entry")
-			}
-			rows = append(rows, r)
+	if args[0] == "export" || args[0] == "verify" {
+		rows, e := d.walkSnapshot(args[0] == "export")
+		if e != nil || args[0] == "verify" {
+			return e
 		}
 		return json.NewEncoder(out).Encode(Input{Collection: d.index.Collection, IDField: d.index.IDField, Records: rows})
-	}
-	if args[0] == "verify" {
-		for i := 0; i < buckets; i++ {
-			m, e := d.bucket(byte(i))
-			if e != nil {
-				return e
-			}
-			for k := range m {
-				if bucketFor(k) != byte(i) {
-					return fmt.Errorf("misplaced record ID")
-				}
-				if _, e = d.get(k); e != nil {
-					return e
-				}
-			}
-		}
-		return nil
 	}
 	if args[0] != "serve" {
 		return fmt.Errorf("unknown command")
