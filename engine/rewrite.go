@@ -46,8 +46,8 @@ var rewriteHash = regexp.MustCompile("^[0-9a-f]{64}$")
 func snapshotDigest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
 func verifyRewriteData(data []byte) error {
-	if !bytes.HasPrefix(data, []byte(packMagic)) {
-		return fmt.Errorf("expected VINDBP1; refusing to convert other formats")
+	if !bytes.HasPrefix(data, []byte(packMagic)) && !bytes.HasPrefix(data, []byte(packPagedMagic)) {
+		return fmt.Errorf("expected VINDBP1 or VINDBP2; refusing to convert other formats")
 	}
 	_, err := decodePacked(data)
 	return err
@@ -122,7 +122,7 @@ func previousSnapshot(target, hash string) string {
 	return filepath.Join(filepath.Dir(target), ".vindb-"+name+"-"+hash+".previous")
 }
 
-func (p rewritePlan) candidate() ([]byte, error) {
+func (p rewritePlan) candidate(paged bool) ([]byte, error) {
 	if p.restore != "" {
 		raw, err := readRewriteFile(previousSnapshot(p.target, p.restore), false)
 		if err != nil {
@@ -130,6 +130,9 @@ func (p rewritePlan) candidate() ([]byte, error) {
 		}
 		if snapshotDigest(raw) != p.restore {
 			return nil, fmt.Errorf("rollback backup hash mismatch")
+		}
+		if bytes.HasPrefix(raw, []byte(packPagedMagic)) != paged {
+			return nil, fmt.Errorf("rollback would change snapshot format")
 		}
 		return raw, nil
 	}
@@ -141,6 +144,9 @@ func (p rewritePlan) candidate() ([]byte, error) {
 	catalog, err := readCatalogBounded(bytes.NewReader(raw), &scriptBudget{bytes: 2 * packLimit, values: 16_000_000, scanned: 2 * packLimit})
 	if err != nil {
 		return nil, err
+	}
+	if paged {
+		return encodePackedPaged(catalog)
 	}
 	return encodePacked(catalog)
 }
@@ -231,7 +237,7 @@ func rewriteSnapshot(p rewritePlan, check rewriteCheckpoint) (rewriteReceipt, er
 	if err = verifyRewriteData(old); err != nil {
 		return r, fmt.Errorf("invalid current snapshot: %w", err)
 	}
-	next, err := p.candidate()
+	next, err := p.candidate(bytes.HasPrefix(old, []byte(packPagedMagic)))
 	if err != nil {
 		return r, err
 	}

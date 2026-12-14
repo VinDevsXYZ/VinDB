@@ -307,13 +307,60 @@ func TestRewriteFaults(t *testing.T) {
 	}
 }
 
+func rewritePagedFixture(t *testing.T) (rewritePlan, []byte, []byte) {
+	t.Helper()
+	p, _, _ := rewriteFixture(t)
+	encode := func(text string) []byte {
+		cat, err := readCatalog(strings.NewReader(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := encodePackedPaged(cat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	field := "    description: '" + strings.Repeat("a", 17000) + "'\n"
+	old, next := encode(oldText+field), encode(newText+field)
+	p.expected = snapshotDigest(old)
+	rewriteWrite(t, p.target, old)
+	rewriteWrite(t, p.source, []byte(newText+field))
+	return p, old, next
+}
+
+func TestRewritePaged(t *testing.T) {
+	p, old, next := rewritePagedFixture(t)
+	h := rewriteCLI(t, "snapshot-hash", p.target)
+	if h.SHA256 != p.expected {
+		t.Fatal(h)
+	}
+	r := rewriteCLI(t, "rewrite", p.source, p.target, h.SHA256)
+	checkPublished(t, p.target, next)
+	checkPublished(t, r.Backup, old)
+	other := rewriteEncode(t, oldText)
+	rewriteWrite(t, previousSnapshot(p.target, snapshotDigest(other)), other)
+	if err := run([]string{"rollback", p.target, r.SHA256, snapshotDigest(other)}, nil, io.Discard); err == nil {
+		t.Fatal("allowed silent P2 to P1 downgrade")
+	}
+	checkPublished(t, p.target, next)
+	rewriteCLI(t, "rollback", p.target, r.SHA256, p.expected)
+	checkPublished(t, p.target, old)
+	old[len(old)-1] ^= 1
+	rewriteWrite(t, p.target, old)
+	p.expected = snapshotDigest(old)
+	if _, err := rewriteSnapshot(p, nil); err == nil {
+		t.Fatal("rewrote corrupt final page")
+	}
+}
+
 func TestRewriteSIGKILL(t *testing.T) {
 	if point := os.Getenv("VINDB_TEST_KILL_AT"); point != "" {
 		dir := os.Getenv("VINDB_TEST_DIR")
 		if dir == "" {
 			t.Fatal("no test path")
 		}
-		p := rewritePlan{source: filepath.Join(dir, "edited.vdon"), target: filepath.Join(dir, "catalog.vindb"), expected: snapshotDigest(rewriteEncode(t, oldText))}
+		p := rewritePlan{source: filepath.Join(dir, "edited.vdon"), target: filepath.Join(dir, "catalog.vindb"), expected: os.Getenv("VINDB_TEST_EXPECTED")}
 		_, err := rewriteSnapshot(p, func(step string) error {
 			if point == step {
 				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
@@ -322,36 +369,38 @@ func TestRewriteSIGKILL(t *testing.T) {
 		})
 		t.Fatalf("did not reach kill point %s: %v", point, err)
 	}
-	for _, point := range []string{"stage-partial", "stage-synced", "backup-written", "backup-synced", "renamed"} {
-		t.Run(point, func(t *testing.T) {
-			p, old, next := rewriteFixture(t)
-			cmd := exec.Command(os.Args[0], "-test.run=^TestRewriteSIGKILL$")
-			cmd.Env = append(os.Environ(), "VINDB_TEST_KILL_AT="+point, "VINDB_TEST_DIR="+filepath.Dir(p.target))
-			out, err := cmd.CombinedOutput()
-			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-				t.Fatalf("expected SIGKILL, got %v: %s", err, out)
-			}
-			backup := previousSnapshot(p.target, p.expected)
-			if point == "renamed" {
-				checkPublished(t, p.target, next)
-				checkPublished(t, backup, old)
-				if _, err = rewriteSnapshot(p, nil); !errors.Is(err, errConflict) {
-					t.Fatal("stale retry accepted", err)
+	for version, fixture := range map[string]func(*testing.T) (rewritePlan, []byte, []byte){"P1": rewriteFixture, "P2": rewritePagedFixture} {
+		for _, point := range []string{"stage-partial", "stage-synced", "backup-written", "backup-synced", "renamed"} {
+			t.Run(version+"/"+point, func(t *testing.T) {
+				p, old, next := fixture(t)
+				cmd := exec.Command(os.Args[0], "-test.run=^TestRewriteSIGKILL$")
+				cmd.Env = append(os.Environ(), "VINDB_TEST_KILL_AT="+point, "VINDB_TEST_DIR="+filepath.Dir(p.target), "VINDB_TEST_EXPECTED="+p.expected)
+				out, err := cmd.CombinedOutput()
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+					t.Fatalf("expected SIGKILL, got %v: %s", err, out)
 				}
-			} else {
-				checkPublished(t, p.target, old)
-				if point == "backup-synced" {
+				backup := previousSnapshot(p.target, p.expected)
+				if point == "renamed" {
+					checkPublished(t, p.target, next)
+					checkPublished(t, backup, old)
+					if _, err = rewriteSnapshot(p, nil); !errors.Is(err, errConflict) {
+						t.Fatal("stale retry accepted", err)
+					}
+				} else {
+					checkPublished(t, p.target, old)
+					if point == "backup-synced" {
+						checkPublished(t, backup, old)
+					}
+					if _, err = rewriteSnapshot(p, nil); err != nil {
+						t.Fatal("safe retry failed", err)
+					}
+					checkPublished(t, p.target, next)
 					checkPublished(t, backup, old)
 				}
-				if _, err = rewriteSnapshot(p, nil); err != nil {
-					t.Fatal("safe retry failed", err)
-				}
-				checkPublished(t, p.target, next)
-				checkPublished(t, backup, old)
-			}
-			rewriteCLI(t, "rollback", p.target, snapshotDigest(next), p.expected)
-			checkPublished(t, p.target, old)
-		})
+				rewriteCLI(t, "rollback", p.target, snapshotDigest(next), p.expected)
+				checkPublished(t, p.target, old)
+			})
+		}
 	}
 }
