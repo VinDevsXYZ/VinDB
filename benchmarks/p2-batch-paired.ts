@@ -22,7 +22,7 @@ try {
                 const expected=fixture[i].slice(0,size), ids=expected.map((r,j)=>r?.id??`missing-${j}`);
                 for(const j of i%2?[1,0]:[0,1]){
                     const t=performance.now();
-                    const docs=readers[j].findMany(ids);
+                    const docs=j===0?readers[j].findMany(ids):readers[j].findMany(ids,{strategy:"index"});
                     const elapsed=(performance.now()-t)*1000;
                     assert.deepEqual(docs,expected);
                     if(i>=200)out[j].push(elapsed);

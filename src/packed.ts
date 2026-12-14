@@ -384,10 +384,12 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             if (pos !== t.bytes) fail("unindexed bytes");
             return all;
         }
-        function findMany(ids: readonly ID[]) {
+        function findMany(ids: readonly ID[], options?: { strategy?: "input" | "index" }) {
             check();
             if (!Array.isArray(ids) || ids.length > 256) throw Error("Expected at most 256 IDs");
-            if (!sparse || ids.length < 16) return Array.from(ids, findUnique);
+            if (options?.strategy !== undefined && options.strategy !== "input" && options.strategy !== "index")
+                throw TypeError("Unknown batch strategy");
+            if (!sparse || ids.length < 16 || options?.strategy !== "index") return Array.from(ids, findUnique);
             const queries = Array.from(ids, (id, slot) => ({id, slot, hash: fingerprint(id)}));
             queries.sort((a, b) => a.hash - b.hash);
             const result = new Array<Document | null>(ids.length).fill(null);
