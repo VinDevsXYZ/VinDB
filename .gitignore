@@ -6,3 +6,6 @@ node_modules/
 
 *.vdr
 *.vj
+
+*.vindb
+!examples/*.vdon

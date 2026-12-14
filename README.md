@@ -1,10 +1,33 @@
 # VinDB
 
-**Editable document catalogs. Indexed local reads.** VinDB starts from TypeScript, uses a dependency-free Go engine for VDON, and reads one small index partition and one row for the first lookup by ID. No database service to manage.
+**Write VDON. Read VinDB.** `.vdon` is the human-editable, indentation-based catalog format. `.vindb` is the compiled, typed, single-file snapshot with a binary ID index. The TypeScript reader opens it directly in-process without a Go child or JSON serialization per lookup. JSON and supported SQL dumps are interchange formats, not the database's storage format.
 
-**Status: alpha.** The extracted TypeScript engine reads and writes checksummed v1 collections with the original sharding and WAL formats. The Go-backed VDON v2 implementation builds immutable generations, then opens them for exact-ID lookups. The separate [transactional journal preview](docs/journal.md) adds single-writer atomic batches, secondary equality indexes, and verified backups. No live upgrades or failover. Do not point this alpha at a production directory.
+**Status: alpha.** Packed `.vindb` is immutable. For mutable single-writer storage, use the [native VDON journal](docs/journal.md) with atomic commits, secondary equality indexes, and verified backups. The extracted v1 TypeScript engine opens legacy collections and is a separate compatibility path. No production migration, failover, or general SQL engine.
 
-## Run
+## Try the native formats
+
+```sh
+npm run build:engine
+node src/cli.ts pack examples/catalog.vdon catalog.vindb
+node src/cli.ts verify-packed catalog.vindb
+npm run explore -- catalog.vindb
+# To edit and recompile a snapshot, export a fresh source file:
+node src/cli.ts unpack catalog.vindb catalog-edit.vdon
+```
+
+[Packed snapshots](docs/packed.md) support typed exact IDs and cross-collection shared values. Unpacking preserves the documents and types, not the original whitespace or anchor numbering. A bare packed file and a protected copy are distinct files. Protect copies before damage with `node src/cli.ts protect catalog.vindb catalog.vdr`.
+
+```ts
+import { openPacked } from "./src/api.ts";
+const db = await openPacked("catalog.vindb");
+try {
+  console.log(db.collection("Assets").findUnique("steel-crane"));
+} finally {
+  db.close();
+}
+```
+
+## Legacy generation API
 
 Build with Go 1.24+ and use Node 22.18+ or Bun for TypeScript. The Go engine uses only the standard library. To run the TypeScript client on another machine, provide the matching compiled executable; Go is not needed on that machine. The client launches the binary itself, not a separate service you have to start.
 

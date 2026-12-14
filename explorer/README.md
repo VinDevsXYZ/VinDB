@@ -12,14 +12,16 @@ From the repository root with Node 22.18+ and Go 1.24+:
 Open the random **127.0.0.1** URL printed in your terminal. The server runs until Ctrl+C. Use **Open data** or drag a file into the window. To start with a specific file or **compiled generation directory**, pass it as the only command-line argument:
 
     node explorer/server.ts ./catalog.vdon
+    node explorer/server.ts ./catalog.vindb
     node explorer/server.ts ./catalog-generation
 
 - **JSON**: an array of documents, an object of named arrays, or a VinDB collection object with a records array. Browser-picked JSON stays in the browser. JSON follows JavaScript parsing semantics; export is a view of the parsed data, not a lossless byte backup.
 - **VDON**: editable indented text including multi-collection catalogs, footnotes and deltas. The indexed data.vdon inside a compiled generation is not this format; pass its containing directory via the command line instead.
+- **VinDB (.vindb)**: packed, read-only snapshot with a binary index. The local viewer verifies and decodes it in-process.
 - **SQL**: a supported single-table literal dump with an id column, never executed as SQL.
 - **Journal (.vj)**: point the app at an offline backup. It verifies a private temporary copy before replay and removes that copy afterwards. Incomplete backups fail rather than mutating the source.
 
-The local server binds only to IPv4 loopback. It serves an allowlisted set of assets and the chosen snapshot under a random URL. Browser-picked VDON, SQL and journal bytes go to that local process only; browser requests cannot specify a filesystem path. Keep the session URL private. This is a local tool for trusted snapshots, not a hosted database, authentication boundary, live data mirror or editor. Reopen to refresh. Expect in-memory browsing and a 32 MiB file/native-output limit, 100,000 documents total, 128 collections, 1,024 distinct field paths per collection, and a depth limit of 48. Filtering and schema traversal cover object fields through eight levels. Arrays are inspected in the JSON tree.
+The local server binds only to IPv4 loopback. It serves an allowlisted set of assets and the chosen snapshot under a random URL. Browser-picked VDON, VinDB, SQL and journal bytes go to that local process only; browser requests cannot specify a filesystem path. Keep the session URL private. This is a local tool for trusted snapshots, not a hosted database, authentication boundary, live data mirror or editor. Reopen to refresh. Expect in-memory browsing and a 32 MiB file/native-output limit, 100,000 documents total, 128 collections, 1,024 distinct field paths per collection, and a depth limit of 48. Filtering and schema traversal cover object fields through eight levels. Arrays are inspected in the JSON tree.
 
 ## Try it
 

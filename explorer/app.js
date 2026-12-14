@@ -328,12 +328,12 @@
       const ext=file.name.split(".").pop().toLowerCase();
       let sources;
       if(ext==="json")sources=M.parseJSON(new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer()),file.name.slice(0,-5)||"Documents");
-      else if(!local)throw Error("The offline viewer opens JSON. Start node explorer/server.ts for VDON, SQL or .vj files.");
-      else if(["vdon","sql","vj"].includes(ext)){
+      else if(!local)throw Error("The offline viewer opens JSON. Start node explorer/server.ts for .vdon, .vindb, .sql or .vj files.");
+      else if(["vdon","vindb","sql","vj"].includes(ext)){
         const response=await fetch("read."+ext,{method:"POST",body:file,headers:{"Content-Type":"application/octet-stream"}});
         sources=await response.json();
         if(!response.ok)throw Error(sources.error || "Unable to open this source.");
-      }else throw Error("Choose .json, .vdon, .sql or a .vj backup.");
+      }else throw Error("Choose .vdon, .vindb, .json, .sql or a .vj backup.");
       setSource(sources,file.name);
     }catch(e){feedback(e.message||"Could not open this file.");}
     finally {state.busy=false;$("pick").value="";}

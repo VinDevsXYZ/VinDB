@@ -5,6 +5,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { openPackedBytes } from "../src/packed.ts";
 import { fromSQL, type BuildInput } from "../src/api.ts";
 import { execFile } from "node:child_process";
 import "./model.js";
@@ -34,7 +35,10 @@ export async function readSource(name:string,bytes:Buffer):Promise<BuildInput[]>
   if (bytes.length > limit) throw Error("Select a file up to 32 MiB.");
   const type=extname(name).toLowerCase();
   let data;
-  if(type===".vj") {
+  if(type===".vindb") {
+    const packed=openPackedBytes(bytes);
+    try { data=packed.export(); } finally { packed.close(); }
+  }else if(type===".vj") {
     // Only ever give journal-serve a private *copy*. Verify before allowing replay.
     const tmp=await mkdtemp(join(tmpdir(),"vindb-explorer-"));
     try{
@@ -50,7 +54,7 @@ export async function readSource(name:string,bytes:Buffer):Promise<BuildInput[]>
     if(type===".json") data=model.parseJSON(text,basename(name,type)||"Documents");
     else if(type===".vdon") data=(await parseNative(["decode-catalog"],text)).map(unpack);
     else if(type===".sql") data=[fromSQL(text)];
-    else throw Error("Choose .json, .vdon, .vj or a literal .sql dump.");
+    else throw Error("Choose .vdon, .vindb, .json, .vj or a literal .sql dump.");
   }
   return model.validate(data);
 }
@@ -92,7 +96,7 @@ export async function serve(port=0,path?:string) {
       const [type,data]=assets.get(key)!;
       res.writeHead(200,{"Content-Type":type+"; charset=utf-8"});res.end(data);
     }else if(req.method==="GET"&&key==="source")reply(200,source);
-    else if(req.method==="POST" && req.headers.origin==="http://"+host && /^read\.(vdon|vj|sql)$/.test(key) &&
+    else if(req.method==="POST" && req.headers.origin==="http://"+host && /^read\.(vdon|vindb|vj|sql)$/.test(key) &&
       req.headers["content-type"]==="application/octet-stream"){
       let total=0;
       const chunks:Buffer[]=[];

@@ -1,0 +1,22 @@
+# VDON 2
+^2 = {'kind': 'mesh', 'rarity': 'common', 'stats': {'weight': 4, 'durability': 100}}
+^3 = {'name': 'VinDevs Studio', 'verified': True}
+
+Assets(id):
+  -
+    id: 'harbor-crane'
+    name: 'Harbor crane'
+    item: ^2
+    maker: ^3
+  -
+    id: 'steel-crane'
+    name: 'Steel crane'
+    item: ^2_delta({'rarity': 'rare'})
+    maker: ^3
+
+Templates(id):
+  -
+    id: 'sandbox'
+    name: 'Sandbox'
+    item: ^2_delta({'kind': 'prefab'})
+    maker: ^3

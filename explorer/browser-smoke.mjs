@@ -6,6 +6,7 @@ import { mkdtemp,rm,readFile,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { serve,portable } from "./server.ts";
+import { packVDON } from "../src/api.ts";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const folder=await mkdtemp(join(tmpdir(),"explorer-smoke-"));
 const browser=await chromium.launch({headless:true});
@@ -51,6 +52,12 @@ try{
   await desktop.locator("summary").first().click();
   await desktop.locator("details[open] .node").first().waitFor({timeout:2500});
   assert.match(await desktop.locator("#view").innerText(),/25/);
+  const packed=join(folder,"example.vindb");
+  await packVDON("examples/catalog.vdon",packed);
+  await desktop.locator("#pick").setInputFiles(packed);
+  await desktop.locator("#title").getByText("Assets",{exact:true}).waitFor();
+  await desktop.locator('[data-tab="table"]').click();
+  assert.match(await desktop.locator("#view").innerText(),/Harbor crane/);
   await pick("bad.vdon","Invalid");
   await desktop.waitForSelector("#feedback:not(.busy):visible");
   assert.equal(await desktop.locator("#title").innerText(),"Inventory");
@@ -87,7 +94,7 @@ try{
   await desktop.locator("#title").getByText("example").waitFor();
   assert.deepEqual(network,[]);
   assert.deepEqual(errors,[]);
-  console.log("Explorer browser pass: grid/sort/pagination, filtered export, JSON, schema, VDON deltas, errors, typed filters, 390/320px, file:// JSON with no network.");
+  console.log("Explorer browser pass: grid/sort/pagination, filtered export, JSON, schema, VDON deltas, packed VinDB, errors, typed filters, 390/320px, file:// JSON with no network.");
 }finally{
   server.close();await browser.close();await rm(folder,{recursive:true,force:true});
 }
