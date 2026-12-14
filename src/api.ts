@@ -142,3 +142,86 @@ export const parseVDONCatalog = async (text: string, binary?: string): Promise<B
         ({collection:Collection,idField:IDField,records:Records}));
 export const formatVDONCatalog = async (input: readonly BuildInput[], binary?: string) =>
     nativeOutput(["encode-catalog"],JSON.stringify(input),binary);
+
+export type JournalChange = { put: Document } | { delete: string | number };
+export type JournalSchema = { collection: string; idField: string; indexes?: string[] };
+
+export const createJournal = (path: string, schema: JournalSchema, binary?: string) =>
+    command(["journal-init", resolve(path)], JSON.stringify(schema), binary);
+export const verifyJournal = async (path: string, binary?: string): Promise<{ revision: number; records: number }> =>
+    JSON.parse(await nativeOutput(["journal-verify", resolve(path)], undefined, binary));
+
+export class VinDBJournalError extends Error {
+    readonly code: "conflict" | "invalid" | "uncertain" | "closed";
+    constructor(message: string, code: VinDBJournalError["code"]) {
+        super(message);
+        this.name = "VinDBJournalError";
+        this.code = code;
+    }
+}
+
+export async function openJournal(path: string, binary?: string) {
+    const child = spawn(executable(binary), ["journal-serve", resolve(path)], { stdio: ["pipe", "pipe", "pipe"] });
+    const stream = createInterface({ input: child.stdout });
+    const lines = stream[Symbol.asyncIterator]();
+    let diagnostic = "";
+    let closed = false;
+    child.stderr.on("data", b => { if (diagnostic.length < 8192) diagnostic += b.toString(); });
+    child.on("error", e => { diagnostic ||= e.message; stream.close(); });
+    child.stdin.on("error", e => { diagnostic ||= e.message; stream.close(); });
+    const exited = new Promise<void>(done => child.once("close", () => done()));
+    async function next() {
+        const reply = await lines.next();
+        if (reply.done) throw new VinDBJournalError(diagnostic.trim() || "VinDB journal process exited", "uncertain");
+        const result = JSON.parse(reply.value);
+        if (result.error) throw new VinDBJournalError(result.error, result.code);
+        return result;
+    }
+    let startup: { ready: true; revision: number; recoveredTailBytes: number };
+    try {
+        startup = await next();
+        if (startup.ready !== true) throw new Error("Invalid VinDB journal startup reply");
+    } catch (e) {
+        child.kill();
+        await exited;
+        throw e;
+    }
+    let tail: Promise<unknown> = Promise.resolve();
+    function request<T>(body: object): Promise<T> {
+        if (closed) return Promise.reject(new VinDBJournalError("VinDB journal closed", "closed"));
+        let payload: string;
+        try {
+            payload = JSON.stringify(body);
+            if (!isDeepStrictEqual(JSON.parse(payload), body)) throw new Error("Only losslessly serializable JSON values are supported");
+            if (Buffer.byteLength(payload) >= (16 << 20) + 2048) throw new Error("Journal request exceeds maximum size");
+        } catch (e) { return Promise.reject(e); }
+        const run = tail.then(async () => {
+            await new Promise<void>((ok, fail) => {
+                child.stdin.write(payload + "\n", e => e ? fail(new VinDBJournalError("Journal request may not have completed; reopen and check", "uncertain")) : ok());
+            });
+            return next() as Promise<T>;
+        });
+        tail = run.catch(() => {});
+        return run;
+    }
+    return {
+        startup,
+        get: (id: string | number) => request<{record:Document | null;revision:number}>({op:"get",id}),
+        find: (field: string, value: string | number | boolean | null, limit = 100) =>
+            request<{records:Document[];total:number;revision:number}>({op:"find",field,value,limit}),
+        commit: (expectedRevision: number, changes: readonly JournalChange[]) =>
+            request<{revision:number}>({op:"commit",expectedRevision,changes}),
+        backup: (path: string) => request<{revision:number}>({op:"backup",path:resolve(path)}),
+        async export(): Promise<{data: BuildInput; revision: number}> {
+            const out = await request<{data:unknown;revision:number}>({op:"export"});
+            return {data:unpack(JSON.stringify(out.data)),revision:out.revision};
+        },
+        async close() {
+            if (closed) return exited;
+            closed = true;
+            await tail;
+            child.stdin.end();
+            await exited;
+        },
+    };
+}

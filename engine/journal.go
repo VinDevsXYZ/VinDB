@@ -1,0 +1,511 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"unicode/utf8"
+)
+
+const journalMagic = "VINDBJ1\n"
+const maxRevision = (1 << 53) - 1
+
+var errConflict = errors.New("revision conflict")
+
+type mutation struct {
+	Put    Record          `json:"put,omitempty"`
+	Delete json.RawMessage `json:"delete,omitempty"`
+}
+type journalEvent struct {
+	Revision uint64        `json:"revision"`
+	Setup    *journalSetup `json:"setup,omitempty"`
+	Changes  []mutation    `json:"changes,omitempty"`
+}
+type journalSetup struct {
+	Collection string   `json:"collection"`
+	IDField    string   `json:"idField"`
+	Indexes    []string `json:"indexes,omitempty"`
+}
+type journal struct {
+	file      *os.File
+	setup     journalSetup
+	revision  uint64
+	rows      map[string]Record
+	indexes   map[string]map[string]map[string]struct{}
+	poisoned  bool
+	recovered int64
+}
+type journalRequest struct {
+	Op       string          `json:"op"`
+	ID       json.RawMessage `json:"id,omitempty"`
+	Field    string          `json:"field,omitempty"`
+	Value    json.RawMessage `json:"value,omitempty"`
+	Limit    int             `json:"limit,omitempty"`
+	Expected *uint64         `json:"expectedRevision,omitempty"`
+	Changes  []mutation      `json:"changes,omitempty"`
+	Path     string          `json:"path,omitempty"`
+}
+
+func strictJSON(data []byte, v any) error {
+	if !utf8.Valid(data) {
+		return fmt.Errorf("invalid UTF-8")
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	var extra any
+	if err := d.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("expected one JSON value")
+	}
+	return nil
+}
+func journalFrame(event journalEvent) ([]byte, error) {
+	p, e := json.Marshal(event)
+	if e != nil {
+		return nil, e
+	}
+	if len(p) > maxRow {
+		return nil, fmt.Errorf("transaction exceeds 16 MiB")
+	}
+	frame := make([]byte, 8+sha256.Size+len(p))
+	n := uint32(len(p))
+	binary.BigEndian.PutUint32(frame, n)
+	binary.BigEndian.PutUint32(frame[4:], ^n)
+	h := sha256.Sum256(p)
+	copy(frame[8:], h[:])
+	copy(frame[8+sha256.Size:], p)
+	return frame, nil
+}
+func writeNewJournal(path string, r io.Reader) error {
+	parent := filepath.Dir(path)
+	f, e := os.CreateTemp(parent, ".vindb-journal-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if _, e = io.Copy(f, r); e != nil {
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		return e
+	}
+	if e = f.Close(); e != nil {
+		return e
+	}
+	if e = os.Link(f.Name(), path); e != nil {
+		return e
+	}
+	return syncDir(parent)
+}
+func validateSetup(s journalSetup) error {
+	if !ident.MatchString(s.Collection) || !ident.MatchString(s.IDField) || len(s.Indexes) > 16 {
+		return fmt.Errorf("invalid journal schema")
+	}
+	fields := map[string]bool{s.IDField: true}
+	for _, f := range s.Indexes {
+		if !ident.MatchString(f) || fields[f] {
+			return fmt.Errorf("invalid or duplicate secondary index")
+		}
+		fields[f] = true
+	}
+	return nil
+}
+func initJournal(path string, s journalSetup) error {
+	if e := validateSetup(s); e != nil {
+		return e
+	}
+	b, e := journalFrame(journalEvent{Setup: &s})
+	if e != nil {
+		return e
+	}
+	return writeNewJournal(path, io.MultiReader(strings.NewReader(journalMagic), bytes.NewReader(b)))
+}
+func openJournal(path string) (*journal, error) {
+	f, e := os.OpenFile(path, os.O_RDWR, 0)
+	if e != nil {
+		return nil, e
+	}
+	fail := func(e error) (*journal, error) { f.Close(); return nil, e }
+	st, e := f.Stat()
+	if e != nil {
+		return fail(e)
+	}
+	if !st.Mode().IsRegular() {
+		return fail(fmt.Errorf("journal must be a regular file"))
+	}
+	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+		return fail(fmt.Errorf("cannot acquire journal writer lock: %w", e))
+	}
+	j := &journal{file: f, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
+	if e = j.replay(true); e != nil {
+		return fail(e)
+	}
+	return j, nil
+}
+func (j *journal) replay(repair bool) error {
+	st, e := j.file.Stat()
+	if e != nil {
+		return e
+	}
+	magic := make([]byte, len(journalMagic))
+	if _, e = j.file.ReadAt(magic, 0); e != nil || string(magic) != journalMagic {
+		return fmt.Errorf("invalid journal header")
+	}
+	offset := int64(len(magic))
+	setup := false
+	for offset < st.Size() {
+		hdr := make([]byte, 8+sha256.Size)
+		remain := st.Size() - offset
+		if remain < 8 {
+			break
+		}
+		if _, e = j.file.ReadAt(hdr[:8], offset); e != nil {
+			return e
+		}
+		n := binary.BigEndian.Uint32(hdr)
+		if n == 0 || n > maxRow || binary.BigEndian.Uint32(hdr[4:]) != ^n {
+			return fmt.Errorf("invalid journal frame header at byte %d", offset)
+		}
+		size := int64(len(hdr)) + int64(n)
+		if remain < size {
+			break
+		}
+		if _, e = j.file.ReadAt(hdr[8:], offset+8); e != nil {
+			return e
+		}
+		p := make([]byte, n)
+		if _, e = j.file.ReadAt(p, offset+int64(len(hdr))); e != nil {
+			return e
+		}
+		h := sha256.Sum256(p)
+		if !bytes.Equal(h[:], hdr[8:]) {
+			return fmt.Errorf("invalid journal checksum at byte %d", offset)
+		}
+		var event journalEvent
+		if e = strictJSON(p, &event); e != nil {
+			return e
+		}
+		if !setup {
+			if event.Setup == nil || event.Revision != 0 || len(event.Changes) != 0 {
+				return fmt.Errorf("missing journal schema")
+			}
+			if e = validateSetup(*event.Setup); e != nil {
+				return e
+			}
+			j.setup = *event.Setup
+			for _, field := range j.setup.Indexes {
+				j.indexes[field] = map[string]map[string]struct{}{}
+			}
+			setup = true
+		} else {
+			if event.Setup != nil || event.Revision != j.revision+1 || event.Revision > maxRevision {
+				return fmt.Errorf("invalid journal revision")
+			}
+			keys, e := j.validate(event.Changes)
+			if e != nil {
+				return e
+			}
+			j.apply(keys, event)
+		}
+		offset += size
+	}
+	if !setup {
+		return fmt.Errorf("missing journal schema")
+	}
+	if offset != st.Size() {
+		if !repair {
+			return fmt.Errorf("incomplete backup journal")
+		}
+		j.recovered = st.Size() - offset
+		if e = j.file.Truncate(offset); e != nil {
+			return e
+		}
+		if e = j.file.Sync(); e != nil {
+			return e
+		}
+	}
+	_, e = j.file.Seek(offset, io.SeekStart)
+	return e
+}
+func scalarIndex(v json.RawMessage) (string, error) {
+	if bytes.Equal(v, []byte("null")) || bytes.Equal(v, []byte("true")) || bytes.Equal(v, []byte("false")) {
+		return string(v), nil
+	}
+	if len(v) > 0 && v[0] == '"' {
+		var s string
+		if e := json.Unmarshal(v, &s); e != nil {
+			return "", e
+		}
+		b, _ := json.Marshal(s)
+		return string(b), nil
+	}
+	if len(v) > 0 && (v[0] == '-' || (v[0] >= '0' && v[0] <= '9')) {
+		return recordKey(v)
+	}
+	return "", fmt.Errorf("indexed value must be null, boolean, string, or safe integer")
+}
+func (j *journal) validate(ms []mutation) ([]string, error) {
+	if len(ms) == 0 || len(ms) > 10000 {
+		return nil, fmt.Errorf("expected 1 to 10000 changes")
+	}
+	keys := make([]string, len(ms))
+	seen := map[string]bool{}
+	for i, m := range ms {
+		if (m.Put == nil) == (m.Delete == nil) {
+			return nil, fmt.Errorf("each change needs exactly one put or delete")
+		}
+		var v json.RawMessage
+		if m.Put != nil {
+			v = m.Put[j.setup.IDField]
+			for f := range j.indexes {
+				if a, ok := m.Put[f]; ok {
+					if _, e := scalarIndex(a); e != nil {
+						return nil, fmt.Errorf("field %s: %w", f, e)
+					}
+				}
+			}
+		} else {
+			v = m.Delete
+		}
+		k, e := recordKey(v)
+		if e != nil {
+			return nil, e
+		}
+		if seen[k] {
+			return nil, fmt.Errorf("duplicate ID in transaction")
+		}
+		seen[k] = true
+		keys[i] = k
+	}
+	return keys, nil
+}
+func (j *journal) index(k string, r Record, add bool) {
+	for field, table := range j.indexes {
+		if raw, ok := r[field]; ok {
+			v, _ := scalarIndex(raw)
+			if add {
+				if table[v] == nil {
+					table[v] = map[string]struct{}{}
+				}
+				table[v][k] = struct{}{}
+			} else {
+				delete(table[v], k)
+				if len(table[v]) == 0 {
+					delete(table, v)
+				}
+			}
+		}
+	}
+}
+func (j *journal) apply(keys []string, event journalEvent) {
+	for i, k := range keys {
+		j.index(k, j.rows[k], false)
+		if r := event.Changes[i].Put; r != nil {
+			j.rows[k] = r
+			j.index(k, r, true)
+		} else {
+			delete(j.rows, k)
+		}
+	}
+	j.revision = event.Revision
+}
+func (j *journal) transact(expected *uint64, changes []mutation) error {
+	if j.poisoned {
+		return fmt.Errorf("journal must be reopened after I/O failure")
+	}
+	if expected == nil {
+		return fmt.Errorf("expected revision is required")
+	}
+	if *expected != j.revision {
+		return errConflict
+	}
+	if j.revision >= maxRevision {
+		return fmt.Errorf("maximum revision reached")
+	}
+	keys, e := j.validate(changes)
+	if e != nil {
+		return e
+	}
+	event := journalEvent{Revision: j.revision + 1, Changes: changes}
+	b, e := journalFrame(event)
+	if e != nil {
+		return e
+	}
+	if _, e = j.file.Write(b); e != nil {
+		j.poisoned = true
+		return e
+	}
+	if e = j.file.Sync(); e != nil {
+		j.poisoned = true
+		return e
+	}
+	j.apply(keys, event)
+	return nil
+}
+func (j *journal) snapshot() Input {
+	keys := make([]string, 0, len(j.rows))
+	for k := range j.rows {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	rows := make([]Record, 0, len(keys))
+	for _, k := range keys {
+		rows = append(rows, j.rows[k])
+	}
+	return Input{Collection: j.setup.Collection, IDField: j.setup.IDField, Records: rows}
+}
+func (j *journal) request(q journalRequest) (map[string]any, error) {
+	if j.poisoned {
+		return nil, fmt.Errorf("journal must be reopened after I/O failure")
+	}
+	reply := map[string]any{"revision": j.revision}
+	switch q.Op {
+	case "get":
+		k, e := recordKey(q.ID)
+		if e != nil {
+			return nil, e
+		}
+		reply["record"] = j.rows[k]
+	case "find":
+		table, ok := j.indexes[q.Field]
+		if !ok {
+			return nil, fmt.Errorf("secondary index not found")
+		}
+		v, e := scalarIndex(q.Value)
+		if e != nil {
+			return nil, e
+		}
+		if q.Limit < 1 || q.Limit > 1000 {
+			return nil, fmt.Errorf("limit must be 1 to 1000")
+		}
+		keys := make([]string, 0, len(table[v]))
+		for k := range table[v] {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		reply["total"] = len(keys)
+		rows := []Record{}
+		size := 0
+		for i, k := range keys {
+			if i >= q.Limit {
+				break
+			}
+			b, e := json.Marshal(j.rows[k])
+			if e != nil {
+				return nil, e
+			}
+			if size+len(b) > maxRow {
+				return nil, fmt.Errorf("query response too large; reduce limit")
+			}
+			size += len(b)
+			rows = append(rows, j.rows[k])
+		}
+		reply["records"] = rows
+	case "commit":
+		if e := j.transact(q.Expected, q.Changes); e != nil {
+			return nil, e
+		}
+		reply["revision"] = j.revision
+	case "export":
+		reply["data"] = j.snapshot()
+	case "backup":
+		if q.Path == "" {
+			return nil, fmt.Errorf("backup path required")
+		}
+		st, e := j.file.Stat()
+		if e != nil {
+			return nil, e
+		}
+		if e = writeNewJournal(q.Path, io.NewSectionReader(j.file, 0, st.Size())); e != nil {
+			return nil, e
+		}
+	default:
+		return nil, fmt.Errorf("unknown journal operation")
+	}
+	return reply, nil
+}
+func journalCommand(args []string, in io.Reader, out io.Writer) error {
+	if len(args) != 2 {
+		return fmt.Errorf("expected one journal path")
+	}
+	path := args[1]
+	switch args[0] {
+	case "journal-init":
+		b, e := io.ReadAll(io.LimitReader(in, 65537))
+		if e != nil {
+			return e
+		}
+		if len(b) > 65536 {
+			return fmt.Errorf("setup input too large")
+		}
+		var s journalSetup
+		if e = strictJSON(b, &s); e != nil {
+			return e
+		}
+		return initJournal(path, s)
+	case "journal-verify":
+		f, e := os.Open(path)
+		if e != nil {
+			return e
+		}
+		defer f.Close()
+		if e = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); e != nil {
+			return e
+		}
+		j := &journal{file: f, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
+		if e = j.replay(false); e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"revision": j.revision, "records": len(j.rows)})
+	case "journal-serve":
+		j, e := openJournal(path)
+		if e != nil {
+			return e
+		}
+		defer j.file.Close()
+		enc := json.NewEncoder(out)
+		if e = enc.Encode(map[string]any{"ready": true, "revision": j.revision, "recoveredTailBytes": j.recovered}); e != nil {
+			return e
+		}
+		sc := bufio.NewScanner(in)
+		sc.Buffer(make([]byte, 4096), maxRow+4096)
+		for sc.Scan() {
+			var q journalRequest
+			reply := map[string]any{}
+			if e = strictJSON(sc.Bytes(), &q); e == nil {
+				reply, e = j.request(q)
+			}
+			if e != nil {
+				code := "invalid"
+				if errors.Is(e, errConflict) {
+					code = "conflict"
+				} else if j.poisoned {
+					code = "uncertain"
+				}
+				reply = map[string]any{"error": e.Error(), "code": code}
+			}
+			if e = enc.Encode(reply); e != nil {
+				return e
+			}
+			if j.poisoned {
+				return fmt.Errorf("journal stopped after uncertain write")
+			}
+		}
+		return sc.Err()
+	default:
+		return fmt.Errorf("unknown journal command")
+	}
+}
