@@ -1,0 +1,28 @@
+# VDON 2 experimental format
+
+A collection header preserves field names once. A tuple holds each row in that field order. A reference such as `^2` points to a repeated literal defined in the generation dictionary. The encoder references repeated values only when the text savings exceed the definition cost. Short examples may show the grammar without meeting the encoder's saving threshold.
+
+```
+# VDON 2
+Profile(id, locale, role, visible)
+^2 = 'environment developer'
+^3 = 'english'
+('101', ^3, ^2, True)
+('102', ^3, ^2, None)
+('103', ^3, ^2, ?)
+```
+
+The notation is Python-inspired, not Python code. It supports quoted strings, JSON-style backslash escapes plus escaped apostrophes, numbers, lists, dictionaries with quoted keys, and `True`, `False`, `None`. The top-level `?` is missing, distinct from `None`. Legacy Date and BigInt tags remain ordinary objects in v2, not automatically reconstructed language objects.
+
+Each generation currently contains one UTF-8 data file and a small, checksummed metadata file and a 256-partition offset index. Startup reads just the metadata and dictionary. A first lookup loads one checksummed hash partition and reads one checksummed data row; fetched partitions are kept in memory. This is integrity detection, not authentication. The sidecar is an internal JSON encoding; document storage is VDON. The alpha is single-generation, safe for concurrent immutable readers, with an exclusive build destination. The source application, datasets, infrastructure configuration and Git history are not part of this repo.
+
+## Next engineering gates
+
+1. Consider shard-local dictionaries and a compact binary index encoding if benchmarks justify further work.
+2. Add framed append-only writes and atomic index checkpoints. Test writer exclusion, forced stops, torn frames and compaction before enabling mutable v2 storage.
+3. Add ordered indexes and maintained views for actual product queries, not a full query language by default.
+4. Benchmark p50/p99 for first lookup, warm lookup, and incremental writes against v1, compressed JSON, and MongoDB with equivalent durability and indexes. Report index bytes, startup, wire overhead and OS cache conditions separately.
+
+## Baseline measurement
+
+A local macOS arm64 run with 54,888 synthetic documents measured 3.29 ms median and 3.94 ms p99 (30 starts) from TypeScript starting Go to the first ID lookup. With the same inputs the earlier full-index-load prototype measured 65.44 ms median. OS file caches were not flushed. Data and index together were 7.44 MB versus 10.58 MB for compact uncompressed JSON alone. This is not a comparison to MongoDB or production data.

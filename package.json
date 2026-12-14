@@ -1,0 +1,19 @@
+{
+  "name": "@vindevs/vindb",
+  "version": "0.2.0-alpha.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/api.ts",
+    "./legacy": "./src/legacy.ts",
+    "./v1": "./src/index.ts",
+    "./v1/shard": "./src/shard.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build:engine": "cd engine && go build -trimpath -o ../bin/vindb .",
+    "test": "node --test src/index.test.ts tests/*.test.ts"
+  },
+  "license": "MIT"
+}

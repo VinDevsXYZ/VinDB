@@ -1,0 +1,602 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+const maxRow = 16 << 20
+const buckets = 256
+
+type Record map[string]json.RawMessage
+type Ref struct {
+	Offset int64
+	Length int
+	Hash   string
+}
+type Index struct {
+	Version    int
+	Collection string
+	IDField    string
+	Fields     []string
+	Dictionary []string
+	Buckets    [buckets]Ref
+	OffsetSize int64
+	Size       int64
+}
+type SealedIndex struct {
+	Payload json.RawMessage
+	Hash    [32]byte
+}
+type Input struct {
+	Collection string
+	IDField    string
+	Records    []Record
+}
+
+var ident = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
+var number = regexp.MustCompile("^-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?$")
+
+func digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return base64.RawStdEncoding.EncodeToString(sum[:])
+}
+
+func bucketFor(id string) byte { return sha256.Sum256([]byte(id))[0] }
+
+func encode(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "None"
+	case bool:
+		if x {
+			return "True"
+		}
+		return "False"
+	case string:
+		p, _ := json.Marshal(x)
+		return "'" + strings.ReplaceAll(string(p[1:len(p)-1]), "'", "\\'") + "'"
+	case json.Number:
+		return x.String()
+	case []any:
+		a := []string{}
+		for _, e := range x {
+			a = append(a, encode(e))
+		}
+		return "[" + strings.Join(a, ", ") + "]"
+	case map[string]any:
+		keys := []string{}
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		a := []string{}
+		for _, k := range keys {
+			a = append(a, encode(k)+": "+encode(x[k]))
+		}
+		return "{" + strings.Join(a, ", ") + "}"
+	}
+	panic("non-JSON value")
+}
+func notation(p json.RawMessage) (string, error) {
+	if !utf8.Valid(p) {
+		return "", fmt.Errorf("invalid UTF-8")
+	}
+	var v any
+	d := json.NewDecoder(bytes.NewReader(p))
+	d.UseNumber()
+	if err := d.Decode(&v); err != nil {
+		return "", err
+	}
+	return encode(v), nil
+}
+
+// lexical conversion is deliberately non-executable: no Python interpreter or eval.
+func decode(s string) (json.RawMessage, error) {
+	var j strings.Builder
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c == '\'' {
+			j.WriteByte('"')
+			i++
+			closed := false
+			for i < len(s) {
+				c = s[i]
+				i++
+				if c == '\'' {
+					closed = true
+					break
+				}
+				if c == '\\' {
+					if i >= len(s) {
+						break
+					}
+					if s[i] != '\'' {
+						j.WriteByte('\\')
+					}
+					j.WriteByte(s[i])
+					i++
+					continue
+				}
+				if c == '"' {
+					j.WriteByte('\\')
+				}
+				j.WriteByte(c)
+			}
+			if !closed {
+				return nil, fmt.Errorf("unterminated string")
+			}
+			j.WriteByte('"')
+			continue
+		}
+		if strings.ContainsRune(" \t\r\n{}[]:,", rune(c)) {
+			j.WriteByte(c)
+			i++
+			continue
+		}
+		b := i
+		for i < len(s) && !strings.ContainsRune(" \t\r\n{}[]:,'", rune(s[i])) {
+			i++
+		}
+		tok := s[b:i]
+		switch tok {
+		case "None":
+			j.WriteString("null")
+		case "True":
+			j.WriteString("true")
+		case "False":
+			j.WriteString("false")
+		default:
+			if !number.MatchString(tok) {
+				return nil, fmt.Errorf("invalid value token")
+			}
+			j.WriteString(tok)
+		}
+	}
+	b := []byte(j.String())
+	if !json.Valid(b) {
+		return nil, fmt.Errorf("invalid VDON expression")
+	}
+	return b, nil
+}
+func split(row string) ([]string, error) {
+	if len(row) < 2 || row[0] != '(' || row[len(row)-1] != ')' {
+		return nil, fmt.Errorf("invalid tuple")
+	}
+	row = row[1 : len(row)-1]
+	a := []string{}
+	depth, start := 0, 0
+	quoted := false
+	for i := 0; i < len(row); i++ {
+		c := row[i]
+		if quoted {
+			if c == '\\' {
+				i++
+			} else if c == '\'' {
+				quoted = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			quoted = true
+		case '[', '{':
+			depth++
+		case ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				a = append(a, strings.TrimSpace(row[start:i]))
+				start = i + 1
+			}
+		}
+		if depth < 0 {
+			return nil, fmt.Errorf("invalid nesting")
+		}
+	}
+	if quoted || depth != 0 {
+		return nil, fmt.Errorf("unclosed value")
+	}
+	a = append(a, strings.TrimSpace(row[start:]))
+	return a, nil
+}
+func stringID(raw json.RawMessage) (string, error) {
+	var id string
+	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &id) != nil || id == "" {
+		return "", fmt.Errorf("expected a non-empty string ID")
+	}
+	return id, nil
+}
+func syncDir(p string) error {
+	f, e := os.Open(p)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	return f.Sync()
+}
+func build(dir string, in Input) error {
+	if !ident.MatchString(in.Collection) || in.IDField == "" {
+		return fmt.Errorf("invalid collection or ID field")
+	}
+	fields := map[string]bool{in.IDField: true}
+	count := map[string]int{}
+	rows := make([]map[string]string, 0, len(in.Records))
+	ids := map[string]bool{}
+	for _, r := range in.Records {
+		id, e := stringID(r[in.IDField])
+		if e != nil {
+			return e
+		}
+		if ids[id] {
+			return fmt.Errorf("duplicate record ID")
+		}
+		ids[id] = true
+		a := map[string]string{}
+		for k, v := range r {
+			fields[k] = true
+			t, e := notation(v)
+			if e != nil {
+				return e
+			}
+			a[k] = t
+			if k != in.IDField && len(t) >= 7 && len(t) <= 1024 {
+				count[t]++
+			}
+		}
+		rows = append(rows, a)
+	}
+	ix := Index{Version: 2, Collection: in.Collection, IDField: in.IDField}
+	var rowsByBucket [buckets]map[string]Ref
+	for k := range fields {
+		ix.Fields = append(ix.Fields, k)
+	}
+	sort.Strings(ix.Fields)
+	candidates := []string{}
+	for t, n := range count {
+		if n > 1 {
+			candidates = append(candidates, t)
+		}
+	}
+	sort.Strings(candidates)
+	refs := map[string]string{}
+	for _, t := range candidates {
+		tag := "^" + strconv.Itoa(len(ix.Dictionary)+2)
+		if count[t]*(len(t)-len(tag)) <= len(tag)+len(t)+4 {
+			continue
+		}
+		ix.Dictionary = append(ix.Dictionary, t)
+		refs[t] = tag
+	}
+	if e := os.Mkdir(dir, 0700); e != nil {
+		return e
+	}
+	published := false
+	defer func() {
+		if !published {
+			os.RemoveAll(dir)
+		}
+	}()
+	data, e := os.OpenFile(filepath.Join(dir, "data.vdon"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	defer data.Close()
+	w := bufio.NewWriter(data)
+	var off int64
+	write := func(s string) error { n, e := w.WriteString(s); off += int64(n); return e }
+	header := []string{}
+	for _, k := range ix.Fields {
+		if ident.MatchString(k) {
+			header = append(header, k)
+		} else {
+			header = append(header, encode(k))
+		}
+	}
+	if e = write("# VDON 2\n" + ix.Collection + "(" + strings.Join(header, ", ") + ")\n"); e != nil {
+		return e
+	}
+	for i, t := range ix.Dictionary {
+		if e = write("^" + strconv.Itoa(i+2) + " = " + t + "\n"); e != nil {
+			return e
+		}
+	}
+	for i, a := range rows {
+		f := []string{}
+		for _, k := range ix.Fields {
+			t, ok := a[k]
+			if !ok {
+				t = "?"
+			}
+			if k != in.IDField && refs[t] != "" {
+				t = refs[t]
+			}
+			f = append(f, t)
+		}
+		line := "(" + strings.Join(f, ", ") + ")"
+		if len(line) > maxRow {
+			return fmt.Errorf("row exceeds limit")
+		}
+		id, _ := stringID(in.Records[i][in.IDField])
+		bucket := bucketFor(id)
+		if rowsByBucket[bucket] == nil {
+			rowsByBucket[bucket] = map[string]Ref{}
+		}
+		rowsByBucket[bucket][id] = Ref{off, len(line), digest([]byte(line))}
+		if e = write(line + "\n"); e != nil {
+			return e
+		}
+	}
+	ix.Size = off
+	if e = w.Flush(); e != nil {
+		return e
+	}
+	if e = data.Sync(); e != nil {
+		return e
+	}
+	if e = data.Close(); e != nil {
+		return e
+	}
+	offsets, e := os.OpenFile(filepath.Join(dir, "offsets"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	defer offsets.Close()
+	for i, bucket := range rowsByBucket {
+		if len(bucket) == 0 {
+			continue
+		}
+		data, e := json.Marshal(bucket)
+		if e != nil {
+			return e
+		}
+		if len(data) > maxRow {
+			return fmt.Errorf("index partition exceeds limit")
+		}
+		ix.Buckets[i] = Ref{ix.OffsetSize, len(data), digest(data)}
+		if _, e = offsets.Write(data); e != nil {
+			return e
+		}
+		ix.OffsetSize += int64(len(data))
+	}
+	if e = offsets.Sync(); e != nil {
+		return e
+	}
+	if e = offsets.Close(); e != nil {
+		return e
+	}
+	tmp, e := os.OpenFile(filepath.Join(dir, "index.tmp"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	payload, e := json.Marshal(ix)
+	if e == nil {
+		e = json.NewEncoder(tmp).Encode(SealedIndex{payload, sha256.Sum256(payload)})
+	}
+	if e == nil {
+		e = tmp.Sync()
+	}
+	ce := tmp.Close()
+	if e != nil {
+		return e
+	}
+	if ce != nil {
+		return ce
+	}
+	if e = os.Rename(filepath.Join(dir, "index.tmp"), filepath.Join(dir, "index")); e != nil {
+		return e
+	}
+	if e = syncDir(dir); e != nil {
+		return e
+	}
+	if e = syncDir(filepath.Dir(dir)); e != nil {
+		return e
+	}
+	published = true
+	return nil
+}
+
+type DB struct {
+	data    *os.File
+	offsets *os.File
+	index   Index
+	cached  [buckets]map[string]Ref
+}
+
+func openDB(dir string) (*DB, error) {
+	f, e := os.Open(filepath.Join(dir, "index"))
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	var sealed SealedIndex
+	if e = json.NewDecoder(f).Decode(&sealed); e != nil {
+		return nil, e
+	}
+	if sha256.Sum256(sealed.Payload) != sealed.Hash {
+		return nil, fmt.Errorf("index checksum mismatch")
+	}
+	var ix Index
+	if e = json.Unmarshal(sealed.Payload, &ix); e != nil {
+		return nil, e
+	}
+	if ix.Version != 2 || len(ix.Fields) == 0 || ix.OffsetSize < 0 || ix.Size < 0 {
+		return nil, fmt.Errorf("invalid VDON index")
+	}
+	d, e := os.Open(filepath.Join(dir, "data.vdon"))
+	if e != nil {
+		return nil, e
+	}
+	info, e := d.Stat()
+	if e != nil || info.Size() != ix.Size || !info.Mode().IsRegular() {
+		d.Close()
+		return nil, fmt.Errorf("VDON size mismatch")
+	}
+	offsets, e := os.Open(filepath.Join(dir, "offsets"))
+	if e != nil {
+		d.Close()
+		return nil, e
+	}
+	info, e = offsets.Stat()
+	if e != nil || info.Size() != ix.OffsetSize || !info.Mode().IsRegular() {
+		d.Close()
+		offsets.Close()
+		return nil, fmt.Errorf("offset index size mismatch")
+	}
+	return &DB{data: d, offsets: offsets, index: ix}, nil
+}
+func (d *DB) close() { d.data.Close(); d.offsets.Close() }
+func (d *DB) bucket(id byte) (map[string]Ref, error) {
+	if d.cached[id] != nil {
+		return d.cached[id], nil
+	}
+	r := d.index.Buckets[id]
+	if r.Length == 0 {
+		return nil, nil
+	}
+	if r.Length < 0 || r.Length > maxRow || r.Offset < 0 || r.Offset > d.index.OffsetSize-int64(r.Length) {
+		return nil, fmt.Errorf("invalid index partition address")
+	}
+	data := make([]byte, r.Length)
+	if _, e := d.offsets.ReadAt(data, r.Offset); e != nil {
+		return nil, e
+	}
+	if digest(data) != r.Hash {
+		return nil, fmt.Errorf("offset partition checksum mismatch")
+	}
+	var m map[string]Ref
+	if e := json.Unmarshal(data, &m); e != nil {
+		return nil, e
+	}
+	d.cached[id] = m
+	return m, nil
+}
+func (d *DB) get(id string) (Record, error) {
+	m, e := d.bucket(bucketFor(id))
+	if e != nil {
+		return nil, e
+	}
+	r, ok := m[id]
+	if !ok {
+		return nil, nil
+	}
+	if r.Length <= 0 || r.Length > maxRow || r.Offset < 0 || r.Offset > d.index.Size-int64(r.Length) {
+		return nil, fmt.Errorf("invalid row address")
+	}
+	b := make([]byte, r.Length)
+	if _, e := d.data.ReadAt(b, r.Offset); e != nil {
+		return nil, e
+	}
+	if digest(b) != r.Hash {
+		return nil, fmt.Errorf("row checksum mismatch")
+	}
+	a, e := split(string(b))
+	if e != nil || len(a) != len(d.index.Fields) {
+		return nil, fmt.Errorf("invalid VDON row")
+	}
+	out := Record{}
+	for n, t := range a {
+		if t == "?" {
+			continue
+		}
+		if strings.HasPrefix(t, "^") {
+			n, e := strconv.Atoi(t[1:])
+			if e != nil || n < 2 || n-2 >= len(d.index.Dictionary) {
+				return nil, fmt.Errorf("invalid dictionary reference")
+			}
+			t = d.index.Dictionary[n-2]
+		}
+		v, e := decode(t)
+		if e != nil {
+			return nil, e
+		}
+		out[d.index.Fields[n]] = v
+	}
+	rid, e := stringID(out[d.index.IDField])
+	if e != nil || rid != id {
+		return nil, fmt.Errorf("record ID mismatch")
+	}
+	return out, nil
+}
+func run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: vindb build|serve|verify GENERATION")
+	}
+	if args[0] == "build" {
+		var x Input
+		d := json.NewDecoder(in)
+		if e := d.Decode(&x); e != nil {
+			return e
+		}
+		var trailing any
+		if e := d.Decode(&trailing); e != io.EOF {
+			return fmt.Errorf("expected exactly one input")
+		}
+		return build(args[1], x)
+	}
+	d, e := openDB(args[1])
+	if e != nil {
+		return e
+	}
+	defer d.close()
+	if args[0] == "verify" {
+		for i := 0; i < buckets; i++ {
+			m, e := d.bucket(byte(i))
+			if e != nil {
+				return e
+			}
+			for k := range m {
+				if bucketFor(k) != byte(i) {
+					return fmt.Errorf("misplaced record ID")
+				}
+				if _, e = d.get(k); e != nil {
+					return e
+				}
+			}
+		}
+		return nil
+	}
+	if args[0] != "serve" {
+		return fmt.Errorf("unknown command")
+	}
+	enc := json.NewEncoder(out)
+	if e := enc.Encode(map[string]any{"ready": true}); e != nil {
+		return e
+	}
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 4096), maxRow)
+	for scanner.Scan() {
+		var id string
+		var row Record
+		e := json.Unmarshal(scanner.Bytes(), &id)
+		if e == nil {
+			row, e = d.get(id)
+		}
+		resp := map[string]any{"record": row}
+		if e != nil {
+			resp = map[string]any{"error": e.Error()}
+		}
+		if e = enc.Encode(resp); e != nil {
+			return e
+		}
+	}
+	return scanner.Err()
+}
+func main() {
+	if e := run(os.Args[1:], os.Stdin, os.Stdout); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+}
