@@ -26,7 +26,7 @@ await restoreJournal("./catalog.backup.vj", "./catalog-restored.vj");
 - One Go owner holds a nonblocking OS advisory lock on the journal inode. A second writer is refused, not queued. Do not rename, replace, or edit an open journal. Use a private directory on a local macOS/Linux filesystem that honors file locks and sync, not a network share or a multi-host volume. The TS handle queues concurrent callers.
 - Commits batch up to 10,000 puts/deletes and 16 MiB of framed payload. Every commit requires an expected global revision. On a conflict, reread and recompute the intended update. Intentionally unacknowledged writes can still have committed; on an uncertain result, reopen and check the record/revision before deciding whether to retry. There is no exactly-once retry guarantee.
 - Acknowledgment follows file sync (`F_FULLFSYNC` on Darwin; `fsync` on Linux). Reopening discards only an incomplete final frame, reports discarded bytes, and fails closed on complete checksum failures or invalid frame headers. A single batch cannot replay partly.
-- Secondary indexes support equality for strings, safe integers, booleans and explicit null. Missing fields are not indexed. They are rebuilt on every open. No range scans or aggregation.
+- Secondary indexes support equality for strings, safe integers, booleans and explicit null. Missing fields are not indexed. They are rebuilt on every open. Use `range()` to traverse one of these indexes in value order.
 - Backups made through the owner capture one committed revision and never overwrite. Restore verifies a complete backup under a shared lock and atomically installs a fresh file. This is an offline copy and recovery procedure, **not** multi-host replication or automatic failover. Keep independent backups and drill actual restores.
 - This alpha keeps one collection and its indexes in RAM. File size and restart time grow as commits accumulate. There are no cross-collection transactions or automatic failover. Process-kill tests do not certify power-loss behavior.
 
@@ -52,12 +52,35 @@ On macOS arm64 with Node 25, 3,000 commits repeatedly updated 128 records. The j
 
 Run `node benchmarks/journal-checkpoint.ts 3000` after building the engine. Expect the biggest gains when a small set of records has accumulated a long edit history. Append-only collections can see smaller gains.
 
+## Update fields and read an indexed range
+
+A patch names an existing ID and changes top-level fields. Use `set` to replace a value (including an object or array) and `unset` to remove a field. Explicit null stays a value. A patch cannot change an ID. The whole batch fails if the revision is stale, a patch names a missing record, or two changes name the same ID. The journal writes the resulting document, so existing file formats and replay rules still apply.
+
+```ts
+const { revision } = await db.get("canvas");
+await db.commit(revision, [
+  { patch: { id: "canvas", set: { score: 24 }, unset: ["draft"] } },
+]);
+
+// "score" must be listed in the journal's secondary indexes.
+const bounds = { gte: 10, lt: 50, order: "desc", limit: 25 } as const;
+const first = await db.range("score", bounds);
+const second = first.next
+  ? await db.range("score", { ...bounds, after: first.next })
+  : null;
+```
+
+A bound limits results to its value type. If both ends are present, their types must match. Without bounds, ascending order is null, booleans, integers, then strings. Missing fields are omitted. Strings sort by UTF-8 byte order. Rows with the same value sort by their internal typed ID. Descending order reverses both. Keep the same field, bounds and direction while paging. A new commit or a reopened handle invalidates the cursor; restart at the first page.
+
+The first range on a field sorts that field's existing in-memory index. The handle holds one ordered index at a time; the next successful commit invalidates it. Repeated queries on the same index seek into that order without scanning every document. There is no index on disk yet.
+
+On macOS arm64 with Node 25, a 25-record range on 50,000 synthetic records took 14.21 ms on its first call and 0.054 ms median over 200 more calls (p95 0.074 ms). The clock starts after opening and writing the fixture. It includes the TypeScript-to-Go round trip, not file open, disk I/O, or a concurrent writer. Repeat with `node benchmarks/journal-range.ts 50000` after building the engine.
+
 ## What to build next
 
-1. **Move mutable indexes off the heap.** A checkpoint cuts replay time but still leaves the collection in memory. Measure peak memory as the working set outgrows RAM. Keep the single-writer contract until the new storage path passes crash and restore tests.
-2. **Add ordered queries and field updates.** Start with typed ranges, explicit sort order and stable cursors on a named index. Add field updates to the same revision-checked commit as full-document puts and deletes. Specify how missing fields and null sort. The VDON interpreter already has range predicates for text files; it does not run them against journal indexes.
+Move mutable records and indexes onto disk, then measure reopen time and peak memory as the working set outgrows RAM. Keep the single-writer contract until the new storage path passes crash and restore tests. Test mixed reads and writes: a fast warm range doesn't capture the cost of rebuilding its ordered index after a write.
 
-A server, users, extra drivers, and native date and binary values come later. Benchmark ordinary file storage, atomic JSON replacement and VinDB separately. Compare write throughput only at equivalent acknowledgment and recovery guarantees.
+A server, users, extra drivers, and native date and binary values come later. Compare write throughput only at equivalent acknowledgment and recovery guarantees.
 
 ## Release gates
 
