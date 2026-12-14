@@ -1,0 +1,73 @@
+{
+  "host": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v25.2.1",
+    "sqlite": "3.54.1"
+  },
+  "workload": {
+    "documents": 54888,
+    "distinctWarmIDs": 2400,
+    "lookupsPerPath": 12000,
+    "openTrials": 10,
+    "allPackedDocumentsVerified": true,
+    "conditions": "Synthetic catalog. OS cache not purged. Verified immutable packed buffer vs SQLite primary-key statement, existing generation and prebuilt JSON indexes. Only jsonMapShared returns a shared object."
+  },
+  "bytes": {
+    "vdonText": 5614398,
+    "packedSnapshot": 2977130,
+    "packedProtectedCopy": 3386682,
+    "sqlite": 11526144,
+    "minifiedJSON": 9492822
+  },
+  "packFromVDONMs": 516.87,
+  "openAndFirstMs": {
+    "packed": {
+      "p50": 2.743,
+      "p95": 6.093,
+      "p99": 6.093
+    },
+    "sqlite": {
+      "p50": 0.198,
+      "p95": 0.269,
+      "p99": 0.269
+    },
+    "jsonMap": {
+      "p50": 33.939,
+      "p95": 39.537,
+      "p99": 39.537
+    },
+    "legacyGeneration": {
+      "p50": 3.804,
+      "p95": 9.165,
+      "p99": 9.165
+    }
+  },
+  "warmedSingleMicroseconds": {
+    "legacyGeneration": {
+      "p50": 18.333,
+      "p95": 28.208,
+      "p99": 49.833
+    },
+    "packed": {
+      "p50": 1.042,
+      "p95": 1.417,
+      "p99": 1.625
+    },
+    "sqlite": {
+      "p50": 6.666,
+      "p95": 9.291,
+      "p99": 12.459
+    },
+    "jsonIndexedFresh": {
+      "p50": 1.084,
+      "p95": 1.667,
+      "p99": 2.209
+    },
+    "jsonMapShared": {
+      "p50": 0.458,
+      "p95": 0.875,
+      "p99": 1.25
+    }
+  }
+}

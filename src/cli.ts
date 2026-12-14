@@ -1,11 +1,17 @@
 import {readFile,writeFile,mkdir,rm,readdir} from "node:fs/promises";
 import {join} from "node:path";
-import {upgradeJournal,protectFile,protectJournal,recoverFile,checkProtected,formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
+import {upgradeJournal,packVDON,unpackVDON,verifyPacked,protectFile,protectJournal,recoverFile,checkProtected,formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
 const [command,input,output,collection="Records",idField="id"] = process.argv.slice(2);
 try {
     if(command==="upgrade-journal"){
         if(!input||!output||process.argv.length!==5)throw Error("Usage: node src/cli.ts upgrade-journal SOURCE.vj NEW.vj");
         console.log(JSON.stringify(await upgradeJournal(input,output)));
+    }else if(command==="pack"||command==="unpack"){
+        if(!input||!output||process.argv.length!==5)throw Error("Usage: node src/cli.ts pack|unpack INPUT NEW_FILE");
+        await (command==="pack"?packVDON:unpackVDON)(input,output);
+    }else if(command==="verify-packed"){
+        if(!input||process.argv.length!==4)throw Error("Usage: node src/cli.ts verify-packed FILE");
+        console.log(JSON.stringify(await verifyPacked(input)));
     }else if(command==="check-protected"){
         if(!input||process.argv.length!==4)throw Error("Usage: node src/cli.ts check-protected ARCHIVE");
         console.log(JSON.stringify(await checkProtected(input)));
