@@ -22,3 +22,14 @@ Use one known-good text/catalog export, or protect all three compiled files (dat
 Use `node src/cli.ts protect-compact catalog.vindb catalog.vdr` (or `protect-journal-compact` on a closed journal). The command compresses the original before adding the same interleaved parity and falls back to the original VDR format if the **complete** protected archive would not shrink. `check-protected` and `recover` verify the encoded stream and separately verify the length and SHA-256 of the original recovered bytes. Compact archives require the current tool for restoration; legacy VDR files remain readable. This is archival compression, not a compressed live database.
 
 The same 54,888-record fixture used 2,977,130 bytes as a live snapshot, 3,386,682 bytes as an ordinary protected copy, and 873,702 bytes as a compact protected copy on macOS arm64. Re-run `node benchmarks/compact.ts` after building. This run spent about 98 ms building the compact backup versus 20 ms for ordinary protection, and about 36 ms restoring the compact backup. Ratios depend on the data. Keep independent backups; compression is not a substitute for redundancy or verification.
+
+### Back up source if you can rebuild the index
+
+The same comparison applying **identical compression and parity** to all inputs: re-readable source `.vdon` protected copy 538,362 bytes; minified JSON protected copy 625,302 bytes; compiled `.vindb` protected copy 873,702 bytes. The compiled-file backup preserves an already-built index; the VDON source backup avoids storing a redundant index. With the same compiler, restoring the source and repacking produced byte-for-byte the exact original fixture snapshot. Keep the compiler version and record a snapshot hash if you must reproduce identical file bytes across recovery.
+
+```sh
+node src/cli.ts protect-compact catalog.vdon catalog-source.vdr
+node src/cli.ts recover catalog-source.vdr recovered.vdon
+node src/cli.ts pack recovered.vdon rebuilt.vindb
+node src/cli.ts verify-packed rebuilt.vindb
+```

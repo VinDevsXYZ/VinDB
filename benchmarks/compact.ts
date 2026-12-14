@@ -12,7 +12,9 @@ try{
         metadata:{kind:["material","mesh","audio"][i%3],license:"synthetic fixture only",tags:["catalog","demo"],version:1},
         published:i%5!==0,price:i%11===0?null:i%2000,
     }));
-    const text=join(dir,"catalog.vdon"), packed=join(dir,"catalog.vindb");
+    const text=join(dir,"catalog.vdon"), packed=join(dir,"catalog.vindb"), json=join(dir,"catalog.json");
+    const jsonText=JSON.stringify(rows);
+    await writeFile(json,jsonText);
     await writeFile(text,await formatVDONCatalog([{collection:"GameCatalog",idField:"id",records:rows}]));
     await packVDON(text,packed);
     const ordinary=join(dir,"ordinary.vdr"),compact=join(dir,"compact.vdr"), restored=join(dir,"restored.vindb");
@@ -26,8 +28,14 @@ try{
     await recoverFile(compact,restored);
     const restoreMs=performance.now()-tick;
     assert.deepEqual(await readFile(restored),await readFile(packed));
-    console.log(JSON.stringify({count, minifiedJSONBytes:Buffer.byteLength(JSON.stringify(rows)),
+    const protectedJSON=await protectCompact(json,join(dir,"json.vdr"));
+    const protectedVDON=await protectCompact(text,join(dir,"source.vdr"));
+    const restoredSource=join(dir,"restored.vdon"), repacked=join(dir,"repacked.vindb");
+    await recoverFile(join(dir,"source.vdr"),restoredSource);
+    await packVDON(restoredSource,repacked);
+    assert.deepEqual(await readFile(repacked),await readFile(packed));
+    console.log(JSON.stringify({count, minifiedJSONBytes:Buffer.byteLength(jsonText),
         vdonBytes:(await stat(text)).size,nativeBytes:(await stat(packed)).size, ordinaryProtectedBytes:normal.archiveBytes,
-        compactProtectedBytes:compressed.archiveBytes, codec:compressed.codec ?? "none",
+        compactProtectedBytes:compressed.archiveBytes, compactProtectedJSONBytes:protectedJSON.archiveBytes, compactProtectedVDONSourceBytes:protectedVDON.archiveBytes, codec:compressed.codec ?? "none",
         timingMs:{ordinaryProtect:regularMs,compactProtect:compactMs,compactRestore:restoreMs}},null,2));
 }finally{await rm(dir,{recursive:true,force:true});}
