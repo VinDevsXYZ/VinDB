@@ -89,6 +89,11 @@ func journalFrame(event journalEvent) ([]byte, error) {
 	return frame, nil
 }
 func writeNewJournal(path string, r io.Reader) error {
+	return publishNewFile(path, func(f *os.File) error { _, err := io.Copy(f, r); return err })
+}
+
+// The destination is linked into place only after all writes, validation and file sync.
+func publishNewFile(path string, write func(*os.File) error) error {
 	parent := filepath.Dir(path)
 	f, e := os.CreateTemp(parent, ".vindb-journal-*")
 	if e != nil {
@@ -96,7 +101,7 @@ func writeNewJournal(path string, r io.Reader) error {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if _, e = io.Copy(f, r); e != nil {
+	if e = write(f); e != nil {
 		return e
 	}
 	if e = syncJournal(f); e != nil {

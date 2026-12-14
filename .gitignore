@@ -3,3 +3,6 @@ node_modules/
 *.vdon
 *.index
 .env*
+
+*.vdr
+*.vj

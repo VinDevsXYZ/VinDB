@@ -515,6 +515,10 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	if len(args) < 1 || (len(args) < 2 && args[0] != "encode-text" && args[0] != "decode-text" && args[0] != "encode-catalog" && args[0] != "decode-catalog") {
 		return fmt.Errorf("usage: vindb build|serve|verify GENERATION")
 	}
+	switch args[0] {
+	case "protect", "protect-journal", "recover", "check-protected":
+		return protectionCommand(args, out)
+	}
 	if strings.HasPrefix(args[0], "journal-") {
 		return journalCommand(args, in, out)
 	}

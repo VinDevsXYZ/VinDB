@@ -70,3 +70,7 @@ A VDON catalog is one editable file with footnotes shared across collections. Ru
         item: ^2_delta({'price': 80})
 
 Write footnotes by hand or let VinDB factor out repeats and shared object fields when that reduces text size. The delta doesn't edit the anchor or any other row. Use indented text for editing; the engine maintains the indexed generation.
+
+## Recover damaged copies
+
+See [protected files](docs/recovery.md) to recover corrupted or missing bytes from one parity-protected VDON or journal backup. Keep independent backups too.

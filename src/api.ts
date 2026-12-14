@@ -241,3 +241,39 @@ export async function openJournal(path: string, binary?: string) {
         },
     };
 }
+
+/** SHA-256 identifies the original, unpadded source, not the archive. */
+export type ProtectionReport = {
+    kind: "bytes" | "journal";
+    bytes: number;
+    sha256: string;
+    chunkBytes: number;
+    dataChunks: number;
+    parityChunks: number;
+    archiveBytes: number;
+    validManifests: number;
+    recoveredChunks: number[];
+    missingParity: number[];
+};
+
+async function protectedFileCommand(
+    operation: "protect" | "protect-journal" | "recover" | "check-protected",
+    source: string, destination: string | undefined, binary?: string,
+): Promise<ProtectionReport> {
+    const args = [operation, resolve(source)];
+    if (destination !== undefined) args.push(resolve(destination));
+    return JSON.parse(await nativeOutput(args, undefined, binary));
+}
+
+/** Protect exact bytes of a quiesced source such as a VDON text export. */
+export const protectFile = (source: string, archive: string, binary?: string) =>
+    protectedFileCommand("protect", source, archive, binary);
+/** Protect a closed journal or a backup. Replay without any tail repair before capture. */
+export const protectJournal = (source: string, archive: string, binary?: string) =>
+    protectedFileCommand("protect-journal", source, archive, binary);
+/** Reconstruct and hash in memory without publishing a file. */
+export const checkProtected = (archive: string, binary?: string) =>
+    protectedFileCommand("check-protected", archive, undefined, binary);
+/** Produce a new verified file. Neither existing destinations nor the archive are changed. */
+export const recoverFile = (archive: string, destination: string, binary?: string) =>
+    protectedFileCommand("recover", archive, destination, binary);
