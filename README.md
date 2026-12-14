@@ -27,6 +27,10 @@ try {
 }
 ```
 
+## VDON Studio for macOS
+
+[Build Studio](macos/README.md) for a native, syntax-highlighted editor and preview pane. The bundled `run-vdon` interpreter runs VDON data queries directly without compiling them to `.vindb`.
+
 ## Legacy generation API
 
 Build with Go 1.24+ and use Node 22.18+ or Bun for TypeScript. The Go engine uses only the standard library. To run the TypeScript client on another machine, provide the matching compiled executable; Go is not needed on that machine. The client launches the binary itself, not a separate service you have to start.
