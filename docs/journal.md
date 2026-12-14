@@ -30,6 +30,14 @@ await restoreJournal("./catalog.backup.vj", "./catalog-restored.vj");
 - Backups made through the owner capture one committed revision and never overwrite. Restore verifies a complete backup under a shared lock and atomically installs a fresh file. This is an offline copy and recovery procedure, **not** multi-host replication or automatic failover. Keep independent backups and drill actual restores.
 - This is a RAM-resident, single-collection alpha with an append-only journal; restart work and file size grow with the log. There is no compaction, cross-collection transaction, multi-host automatic failover, or production cutover. Process-kill tests do not certify power-loss behavior across storage devices or storage providers.
 
+## What to build next
+
+1. **Checkpoint and compact.** Start with a verified checkpoint of one committed revision. Reopen from that checkpoint plus the remaining log. Prove that a failure during publication preserves every acknowledged commit, and measure reopen time after many updates to the same rows.
+2. **Move mutable indexes off the heap.** A checkpoint cuts replay time but still leaves the collection in memory. Measure peak memory as the working set outgrows RAM. Keep the single-writer contract until the new storage path has passed crash and restore tests.
+3. **Add ordered queries and field updates.** Start with typed ranges, explicit sort order and stable cursors on a named index. Add field updates to the same revision-checked commit as full-document puts and deletes. Specify how missing fields and null sort, and reject unsupported queries rather than silently scanning. The VDON interpreter already has range predicates for text files; it does not run them against journal indexes.
+
+A server, users, extra drivers, and native date and binary values come later. Benchmark ordinary file storage, atomic JSON replacement and VinDB separately. Compare write throughput only at equivalent acknowledgment and recovery guarantees.
+
 ## Release gates
 
 | Gate | Evidence |
