@@ -16,21 +16,25 @@ A data-only catalog prints a preview of each collection with references expanded
 Assets(id):
   -
     id: 'harbor-crane'
+    price: 12
     item: ^2
   -
     id: 'steel-crane'
+    price: 20
     item: ^2_delta({'rarity': 'rare'})
 
 run:
   count Assets
-  select Assets where item.rarity == 'rare'
+  select Assets where item.rarity == 'rare' and price <= 25
 ```
 
 The first statement prints `Assets: 2`. The second returns just the steel crane. Change `rare` to `common` to see the harbor crane. The delta applies to the second record only.
 
 - `print Assets` and `select Assets` display records in source order. Append `limit 5` to cap results. The default is 100, the maximum is 1,000.
 - `count Assets` returns a total, with no display limit.
-- All three allow one optional `where path == value` or `where path != value` before the limit. Use identifier keys separated by dots, up to 12 levels. Literals are single-quoted strings, numbers, `True`, `False` or `None`. Numeric comparison uses decimal values, not rounded floats. Missing paths match neither operator, even when comparing with `None`. There is no automatic string-to-number conversion.
+- Use `where` to filter any command. Combine up to eight conditions with `and`. Write nested paths with dots (up to 12 levels). For example, `count Assets where price >= 10 and price < 20` returns one match above.
+- `==` and `!=` accept single-quoted strings, numbers, `True`, `False` or `None`. Missing paths never match, even with `!= None`.
+- `<`, `<=`, `>` and `>=` require numeric literals and skip nonnumeric fields. Comparisons use exact decimal values, not rounded floats. `'20'` stays a string and never counts as the number `20`.
 - Blank lines and whole-line `#` comments are fine. Output is plain by default; `--color` adds ANSI escapes. Errors go to stderr and return a nonzero status. Parse or query failure discards all pending output.
 
 This is a read-only query interpreter for the file named on the command line or standard input (`-`). It does not evaluate Python, call other programs, import files, change records or access the network. The data-only packer and importers do not run scripts; leave out the `run:` block when packing a catalog. Query output is for display, not a persistence format.

@@ -8,7 +8,7 @@ The app opens with a small, editable catalog. Add or change the final block:
 
 ```vdon
 run:
-  select Assets where item.rarity == 'rare'
+  select Assets where item.rarity == 'rare' and item.stats.weight <= 4
   count Templates
 ```
 

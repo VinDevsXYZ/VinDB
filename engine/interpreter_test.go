@@ -86,3 +86,58 @@ func TestVDONRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestVDONNumericRanges(t *testing.T) {
+	src := "A(id):\n"
+	for i, n := range []string{"-1.010", "-1", "-0e3", "0.001", "10.00", "9007199254740993", "'10'", "None", "True", "[]", "{}"} {
+		src += fmt.Sprintf("  -\n    id: %d\n    n: %s\n", i, n)
+	}
+	src += "  -\n    id: 99\nrun:\n"
+	for pred, n := range map[string]int{
+		"n < -1": 1, "n <= -1": 2, "n <= -0": 3, "n < 1e-2147483648": 3,
+		"n >= 1e-3": 3, "n > 9007199254740992": 1, "n < 1e2147483647": 6,
+		"n >= 1e1 and n <= 10": 1, "n>0 and n<0.00101": 1, "n>=-1 and n<1e1": 3,
+		"n>=1 and n!=10 and id>4": 1, "n == -0.0 and n <= 0": 1,
+		"n>=0" + strings.Repeat(" and n >= 0", 7): 4,
+	} {
+		got, err := execVDONTest(t, src+"  count A where "+pred, "-")
+		if err != nil || got != fmt.Sprintf("A: %d\n", n) {
+			t.Fatalf("%s got %q, %v", pred, got, err)
+		}
+	}
+}
+
+func TestVDONAndNested(t *testing.T) {
+	catalog, err := os.ReadFile("../examples/catalog.vdon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(catalog) + "\nrun:\n  select Assets where maker.verified == True and item.stats.weight >= 4 and item.rarity == 'rare' limit 1"
+	got, err := execVDONTest(t, src, "-")
+	if err != nil || !strings.Contains(got, "steel-crane") || strings.Contains(got, "harbor-crane") {
+		t.Fatal(got, err)
+	}
+	src = "A(id):\n  -\n    id: 1\n    name: 'rock and roll\\'s limit 3'\nrun:\n  print A where name == 'rock and roll\\'s limit 3'   and   id>=1 limit 2"
+	got, err = execVDONTest(t, src, "-")
+	if err != nil || !strings.Contains(got, "id: 1") {
+		t.Fatal(got, err)
+	}
+	st, err := parseVDONStatement(1, "  count A where id>=1 and id<=10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := scriptBudget{queries: 1, scanned: 3}
+	if _, err = st.matches(Record{"id": []byte("1")}, &b); err == nil || !strings.Contains(err.Error(), "byte budget") {
+		t.Fatal("second condition must consume scan budget", err)
+	}
+}
+
+func TestVDONBadConditions(t *testing.T) {
+	src := "A(id):\n  -\n    id: 1\nrun:\n  count A\n  select A "
+	for _, bad := range []string{"and id > 2", "where id > '1'", "where id <= True", "where id >= None", "where id < 1e2147483648", "where id == 1 and", "where id==1 and and id==2", "where id==1 or id==2", "where id == 1 where id == 1", "where id=='x'limit 1", "where id==1 and run()", "where id==1" + strings.Repeat(" and id==1", 8)} {
+		got, err := execVDONTest(t, src+bad, "-")
+		if got != "" || err == nil || !strings.Contains(err.Error(), "line 6:") {
+			t.Fatalf("%q got %q, %v", bad, got, err)
+		}
+	}
+}

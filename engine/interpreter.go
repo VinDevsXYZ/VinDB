@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,13 +27,23 @@ type scriptBudget struct {
 	bytes, values, queries, scanned int
 }
 type vdonStatement struct {
-	line, limit              int
-	op, collection, operator string
-	path                     []string
-	expected                 json.RawMessage
+	line, limit    int
+	op, collection string
+	filters        []vdonFilter
+}
+type vdonFilter struct {
+	path     []string
+	operator string
+	expected json.RawMessage
+	bound    scriptDecimal
 }
 
-var statementSyntax = regexp.MustCompile(`^  (print|select|count) +([A-Za-z_][A-Za-z0-9_]*)(?: +where +([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*) *(==|!=) *('(?:[^'\\]|\\.)*'|[^ ']+))?(?: +limit +([0-9]+))? *$`)
+// Consume one whole literal at a time: 'sand and sea' is not two filters.
+var (
+	statementSyntax = regexp.MustCompile(`^  (print|select|count) +([A-Za-z_][A-Za-z0-9_]*)`)
+	filterSyntax    = regexp.MustCompile(`^ *([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*) *(==|!=|>=|<=|>|<) *('(?:[^'\\]|\\.)*'|[^ ']+)`)
+	limitSyntax     = regexp.MustCompile(`^limit +([0-9]+) *$`)
+)
 
 func parseVDONStatement(line int, src string) (vdonStatement, error) {
 	st := vdonStatement{line: line, limit: 100}
@@ -41,23 +52,52 @@ func parseVDONStatement(line int, src string) (vdonStatement, error) {
 		return st, fmt.Errorf("line %d: expected two spaces then print, count or select Collection [where field == value] [limit N]", line)
 	}
 	st.op, st.collection = parts[1], parts[2]
-	if parts[3] != "" {
-		st.path = strings.Split(parts[3], ".")
-		if len(st.path) > 12 {
+	tail := src[len(parts[0]):]
+	for keyword := "where "; len(tail) > 0 && tail[0] == ' '; keyword = "and " {
+		rest, ok := strings.CutPrefix(strings.TrimLeft(tail, " "), keyword)
+		if !ok {
+			break
+		}
+		if len(st.filters) >= 8 {
+			return st, fmt.Errorf("line %d: at most 8 conditions per statement", line)
+		}
+		match := filterSyntax.FindStringSubmatch(rest)
+		if match == nil {
+			return st, fmt.Errorf("line %d: expected a field, comparison operator and value", line)
+		}
+		f := vdonFilter{path: strings.Split(match[1], "."), operator: match[2]}
+		if len(f.path) > 12 {
 			return st, fmt.Errorf("line %d: field path exceeds 12 levels", line)
 		}
-		st.operator = parts[4]
-		literal, e := decode(parts[5])
+		literal, e := decode(match[3])
 		if e != nil || len(literal) == 0 || literal[0] == '[' || literal[0] == '{' {
 			return st, fmt.Errorf("line %d: expected a string, number, True, False or None", line)
 		}
-		st.expected = literal
+		f.expected = literal
+		if f.operator != "==" && f.operator != "!=" {
+			if !isScriptNumber(literal[0]) {
+				return st, fmt.Errorf("line %d: %s requires a numeric literal", line, f.operator)
+			}
+			f.bound, e = normDecimal(string(literal))
+			if e != nil {
+				return st, fmt.Errorf("line %d: %w", line, e)
+			}
+		}
+		st.filters = append(st.filters, f)
+		tail = rest[len(match[0]):]
 	}
-	if parts[6] != "" {
+	if len(tail) != 0 && tail[0] != ' ' {
+		return st, fmt.Errorf("line %d: expected a space before the next clause", line)
+	}
+	if tail = strings.TrimLeft(tail, " "); tail != "" {
+		limit := limitSyntax.FindStringSubmatch(tail)
+		if limit == nil {
+			return st, fmt.Errorf("line %d: expected a where clause, and condition or limit N", line)
+		}
 		if st.op == "count" {
 			return st, fmt.Errorf("line %d: count does not take a limit", line)
 		}
-		n, e := strconv.Atoi(parts[6])
+		n, e := strconv.Atoi(limit[1])
 		if e != nil || n < 1 || n > 1000 {
 			return st, fmt.Errorf("line %d: limit must be 1 to 1000", line)
 		}
@@ -155,7 +195,15 @@ func parseVDONProgram(src []byte, budget *scriptBudget) ([]Input, []vdonStatemen
 
 // Decimal comparison is exact without converting large integers to float64 or
 // expanding large exponents. Only validated JSON numeral tokens reach this path.
-func normDecimal(s string) (string, int64, error) {
+type scriptDecimal struct {
+	sign      int
+	digits    string
+	magnitude int64
+}
+
+func isScriptNumber(c byte) bool { return c == '-' || c >= '0' && c <= '9' }
+
+func normDecimal(s string) (scriptDecimal, error) {
 	neg := strings.HasPrefix(s, "-")
 	s = strings.TrimPrefix(s, "-")
 	exp := int64(0)
@@ -163,7 +211,7 @@ func normDecimal(s string) (string, int64, error) {
 		var e error
 		exp, e = strconv.ParseInt(s[j+1:], 10, 32)
 		if e != nil {
-			return "", 0, fmt.Errorf("numeric exponent out of range")
+			return scriptDecimal{}, fmt.Errorf("numeric exponent out of range")
 		}
 		s = s[:j]
 	}
@@ -173,15 +221,27 @@ func normDecimal(s string) (string, int64, error) {
 	}
 	s = strings.TrimLeft(s, "0")
 	if s == "" {
-		return "0", 0, nil
+		return scriptDecimal{}, nil
 	}
-	trimmed := strings.TrimRight(s, "0")
-	exp += int64(len(s) - len(trimmed))
+	sign := 1
 	if neg {
-		trimmed = "-" + trimmed
+		sign = -1
 	}
-	return trimmed, exp, nil
+	return scriptDecimal{sign, strings.TrimRight(s, "0"), exp + int64(len(s))}, nil
 }
+
+// With equal magnitude, compare digits lexically. A proper prefix is always
+// smaller in absolute value because trailing zeros have already been removed.
+func (a scriptDecimal) compare(b scriptDecimal) int {
+	if a.sign != b.sign {
+		return cmp.Compare(a.sign, b.sign)
+	}
+	if a.magnitude != b.magnitude {
+		return a.sign * cmp.Compare(a.magnitude, b.magnitude)
+	}
+	return a.sign * strings.Compare(a.digits, b.digits)
+}
+
 func scriptEqual(a, b json.RawMessage) (bool, error) {
 	if bytes.Equal(a, b) {
 		return true, nil
@@ -196,17 +256,16 @@ func scriptEqual(a, b json.RawMessage) (bool, error) {
 		}
 		return l == r, nil
 	}
-	isNum := func(c byte) bool { return c == '-' || c >= '0' && c <= '9' }
-	if isNum(a[0]) && isNum(b[0]) {
-		x, i, e := normDecimal(string(a))
+	if isScriptNumber(a[0]) && isScriptNumber(b[0]) {
+		x, e := normDecimal(string(a))
 		if e != nil {
 			return false, e
 		}
-		y, j, e := normDecimal(string(b))
+		y, e := normDecimal(string(b))
 		if e != nil {
 			return false, e
 		}
-		return i == j && x == y, nil
+		return x == y, nil
 	}
 	return false, nil
 }
@@ -216,9 +275,16 @@ func (s vdonStatement) matches(r Record, b *scriptBudget) (bool, error) {
 	if b.queries < 0 {
 		return false, fmt.Errorf("query row budget exceeded")
 	}
-	if len(s.path) == 0 {
-		return true, nil
+	for i := range s.filters {
+		ok, err := s.filters[i].matches(r, b)
+		if err != nil || !ok {
+			return false, err
+		}
 	}
+	return true, nil
+}
+
+func (s *vdonFilter) matches(r Record, b *scriptBudget) (bool, error) {
 	for _, key := range s.path {
 		b.scanned -= len(key)
 	}
@@ -251,11 +317,31 @@ func (s vdonStatement) matches(r Record, b *scriptBudget) (bool, error) {
 	if b.scanned < 0 {
 		return false, fmt.Errorf("query byte budget exceeded")
 	}
-	eq, e := scriptEqual(bytes.TrimSpace(raw), s.expected)
-	if e != nil {
-		return false, e
+	raw = bytes.TrimSpace(raw)
+	if s.operator == "==" || s.operator == "!=" {
+		eq, e := scriptEqual(raw, s.expected)
+		return eq == (s.operator == "=="), e
 	}
-	return eq == (s.operator == "=="), nil
+	if !isScriptNumber(raw[0]) {
+		return false, nil
+	}
+	value, err := normDecimal(string(raw))
+	if err != nil {
+		return false, err
+	}
+	order := value.compare(s.bound)
+	switch s.operator {
+	case "<":
+		return order < 0, nil
+	case "<=":
+		return order <= 0, nil
+	case ">":
+		return order > 0, nil
+	case ">=":
+		return order >= 0, nil
+	default:
+		return false, fmt.Errorf("invalid comparison")
+	}
 }
 
 type scriptOutput struct {

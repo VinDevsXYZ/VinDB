@@ -5,12 +5,14 @@ Assets(id):
   -
     id: 'harbor-crane'
     name: 'Harbor crane'
+    price: 12
     item: ^2
   -
     id: 'steel-crane'
     name: 'Steel crane'
+    price: 20
     item: ^2_delta({'rarity': 'rare'})
 
 run:
   count Assets
-  select Assets where item.rarity == 'rare'
+  select Assets where item.rarity == 'rare' and price <= 25

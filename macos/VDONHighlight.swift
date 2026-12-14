@@ -26,7 +26,7 @@ enum VDONHighlight {
      | (\brun\b (?=[\t\x20]*:))
      | (\b[A-Za-z_][A-Za-z_0-9]* (?=[\t\x20]*:))
      | (\b(?:True|False|None|true|false|null)\b)
-     | (\b(?:select|where|print|count|limit)\b)
+     | (\b(?:select|where|and|print|count|limit)\b)
      | ((?<![A-Za-z_0-9]) -? (?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)? \b)
      | (^ [\t\x20]* - (?=[\t\x20]*(?:\r?$)))
      | (==|!=|>=|<=|[=:,{}\[\]()<>\!])
