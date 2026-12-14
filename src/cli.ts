@@ -1,6 +1,6 @@
 import {readFile,writeFile,mkdir,rm,readdir} from "node:fs/promises";
 import {join} from "node:path";
-import {snapshotHash,rewritePacked,rollbackPacked,protectCompact,protectJournalCompact,upgradeJournal,packVDON,packPagedVDON,compressPagedVDON,expandPagedVDON,unpackVDON,verifyPacked,protectFile,protectJournal,recoverFile,checkProtected,formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
+import {snapshotHash,rewritePacked,rollbackPacked,protectCompact,protectJournalCompact,compactJournal,upgradeJournal,packVDON,packPagedVDON,compressPagedVDON,expandPagedVDON,unpackVDON,verifyPacked,protectFile,protectJournal,recoverFile,checkProtected,formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
 const [command,input,output,collection="Records",idField="id"] = process.argv.slice(2);
 try {
     if(command==="snapshot-hash"){
@@ -11,6 +11,9 @@ try {
         console.log(JSON.stringify(command==="rewrite"
             ?await rewritePacked(input,output,collection)
             :await rollbackPacked(input,output,collection)));
+    }else if(command==="compact-journal"){
+        if(!input||!output||process.argv.length!==5)throw Error("Usage: node src/cli.ts compact-journal CLOSED_SOURCE.vj NEW.vj");
+        console.log(JSON.stringify(await compactJournal(input,output)));
     }else if(command==="upgrade-journal"){
         if(!input||!output||process.argv.length!==5)throw Error("Usage: node src/cli.ts upgrade-journal SOURCE.vj NEW.vj");
         console.log(JSON.stringify(await upgradeJournal(input,output)));

@@ -164,6 +164,8 @@ export const createJournal = (path: string, schema: JournalSchema, binary?: stri
     command(["journal-init", resolve(path)], JSON.stringify(schema), binary);
 export const upgradeJournal = async (source: string, destination: string, binary?: string): Promise<{revision:number; records:number}> =>
     JSON.parse(await nativeOutput(["journal-upgrade", resolve(source), resolve(destination)], undefined, binary));
+export const compactJournal = async (source: string, destination: string, binary?: string): Promise<{revision:number; records:number; sourceBytes:number; checkpointBytes:number}> =>
+    JSON.parse(await nativeOutput(["journal-compact", resolve(source), resolve(destination)], undefined, binary));
 export const restoreJournal = (backup: string, destination: string, binary?: string) =>
     command(["journal-restore", resolve(backup), resolve(destination)], undefined, binary);
 export const verifyJournal = async (path: string, binary?: string): Promise<{ revision: number; records: number }> =>

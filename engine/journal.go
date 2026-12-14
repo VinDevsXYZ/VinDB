@@ -84,6 +84,10 @@ func journalFrame(event journalEvent, native bool) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
+	return framedJournalPayload(p)
+}
+
+func framedJournalPayload(p []byte) ([]byte, error) {
 	if len(p) > maxRow {
 		return nil, fmt.Errorf("transaction exceeds 16 MiB")
 	}
@@ -121,7 +125,10 @@ func publishNewFile(path string, write func(*os.File) error) error {
 	if e = os.Link(f.Name(), path); e != nil {
 		return e
 	}
-	return syncDir(parent)
+	if e = syncDir(parent); e != nil {
+		return fmt.Errorf("destination was linked, but directory sync failed; verify it before use: %w", e)
+	}
+	return nil
 }
 func validateSetup(s journalSetup) error {
 	if !ident.MatchString(s.Collection) || !ident.MatchString(s.IDField) || len(s.Indexes) > 16 {
@@ -174,15 +181,29 @@ func (j *journal) replay(repair bool) error {
 		return e
 	}
 	magic := make([]byte, len(journalMagic))
-	if _, e = j.file.ReadAt(magic, 0); e != nil || (string(magic) != journalMagic && string(magic) != nativeJournalMagic) {
+	if _, e = j.file.ReadAt(magic, 0); e != nil || (string(magic) != journalMagic && string(magic) != nativeJournalMagic && string(magic) != checkpointMagic) {
 		return fmt.Errorf("invalid journal header")
 	}
-	j.native = string(magic) == nativeJournalMagic
+	j.native = string(magic) != journalMagic
 	offset := int64(len(magic))
 	setup := false
+	var checkpoint *journalCheckpoint
+	if string(magic) == checkpointMagic {
+		if j.observe != nil {
+			return fmt.Errorf("checkpoint journal is already native; use compact-journal to make a new checkpoint")
+		}
+		checkpoint, e = readJournalCheckpoint(j.file, offset, st.Size())
+		if e != nil {
+			return e
+		}
+		offset += checkpointHeaderSize
+	}
 	for offset < st.Size() {
 		hdr := make([]byte, 8+sha256.Size)
 		remain := st.Size() - offset
+		if checkpoint != nil {
+			remain = checkpoint.end - offset
+		}
 		if remain < 8 {
 			break
 		}
@@ -208,6 +229,10 @@ func (j *journal) replay(repair bool) error {
 		if !bytes.Equal(h[:], hdr[8:]) {
 			return fmt.Errorf("invalid journal checksum at byte %d", offset)
 		}
+		if checkpoint != nil {
+			checkpoint.digest.Write(hdr)
+			checkpoint.digest.Write(p)
+		}
 		var event journalEvent
 		if j.native {
 			event, e = decodeNativeEvent(p)
@@ -229,6 +254,10 @@ func (j *journal) replay(repair bool) error {
 				j.indexes[field] = map[string]map[string]struct{}{}
 			}
 			setup = true
+		} else if checkpoint != nil {
+			if e = j.applyCheckpointChunk(event, checkpoint); e != nil {
+				return e
+			}
 		} else {
 			if event.Setup != nil || event.Revision != j.revision+1 || event.Revision > maxRevision {
 				return fmt.Errorf("invalid journal revision")
@@ -245,6 +274,16 @@ func (j *journal) replay(repair bool) error {
 			}
 		}
 		offset += size
+		if checkpoint != nil && offset == checkpoint.end {
+			if !bytes.Equal(checkpoint.digest.Sum(nil), checkpoint.expected[:]) {
+				return fmt.Errorf("checkpoint checksum mismatch")
+			}
+			j.revision = checkpoint.revision
+			checkpoint = nil
+		}
+	}
+	if checkpoint != nil {
+		return fmt.Errorf("incomplete journal checkpoint")
 	}
 	if !setup {
 		return fmt.Errorf("missing journal schema")
@@ -552,6 +591,16 @@ func upgradeJournal(source, target string) (*journal, error) {
 }
 
 func journalCommand(args []string, in io.Reader, out io.Writer) error {
+	if args[0] == "journal-compact" {
+		if len(args) != 3 {
+			return fmt.Errorf("expected closed source and new destination paths")
+		}
+		result, e := compactJournal(args[1], args[2])
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(result)
+	}
 	if args[0] == "journal-upgrade" {
 		if len(args) != 3 {
 			return fmt.Errorf("expected source and new journal paths")

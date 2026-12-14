@@ -309,23 +309,32 @@ func encodeNativeEvent(e journalEvent) ([]byte, error) {
 			}
 			continue
 		}
-		keys := make([]string, 0, len(chg.Put))
-		for k := range chg.Put {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		p = nativeU(append(p, 1), uint64(len(keys)))
-		for _, k := range keys {
-			p = nativeString(p, k)
-			var err error
-			p, err = nativeValue(p, chg.Put[k])
-			if err != nil {
-				return nil, err
-			}
+		var err error
+		p, err = appendNativePut(p, chg.Put)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return p, nil
 }
+func appendNativePut(p []byte, record Record) ([]byte, error) {
+	keys := make([]string, 0, len(record))
+	for k := range record {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	p = nativeU(append(p, 1), uint64(len(keys)))
+	for _, k := range keys {
+		p = nativeString(p, k)
+		var err error
+		p, err = nativeValue(p, record[k])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
 func decodeNativeEvent(p []byte) (journalEvent, error) {
 	out := journalEvent{}
 	c := nativeCursor{p}
