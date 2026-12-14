@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>VinDB Explorer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23b4a0ff' d='M0 3h7l5 10 5-10h7L12 23z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="workspace">
+    <button id="shade" class="shade" aria-label="Dismiss panel" hidden></button>
+    <aside id="sidebar" aria-label="Collections">
+      <header class="brand">
+        <svg viewBox="0 0 32 32" width="29" height="29" aria-hidden="true"><path fill="#b19aff" d="m2 7 14-6 14 6-14 6Z"/><path fill="#8668ef" d="m2 10 14 6 14-6v5l-14 6-14-6z"/><path fill="#b19aff" d="m2 18 14 6 14-6v5l-14 6-14-6z"/></svg>
+        <strong>VinDB</strong><span>Explorer</span>
+        <button class="ghost iconbtn mobile" id="closeNav" title="Close navigation" aria-label="Close navigation" data-i="x"></button>
+      </header>
+      <div class="source">
+        <span class="sourceIcon" data-i="database"></span>
+        <div><strong id="dbName">Game catalog</strong><small id="dbInfo">Sample data</small></div>
+      </div>
+      <div class="nav-label"><span>Collections</span><span id="collectionCount"></span></div>
+      <nav id="nav" aria-label="Select collection"></nav>
+      <button class="ghost reset" id="sample" hidden><span data-i="reset"></span>Return to sample</button>
+      <div id="sidebarFoot">
+        <button id="open" class="wide"><span data-i="folder"></span> Open data</button>
+        <small id="fileHint">JSON · VDON · SQL · Journal</small>
+      </div>
+    </aside>
+    <main id="main">
+      <header class="bar">
+        <button id="menu" class="ghost iconbtn mobile" aria-label="Browse collections" data-i="menu"></button>
+        <div class="crumbs"><span data-i="database"></span><span id="dbCrumb">Game catalog</span><span data-i="right"></span><strong id="crumb">assets</strong></div>
+        <span class="safe"><span data-i="lock"></span>Local <b>·</b> Read-only</span>
+        <button class="ghost iconbtn mobile" id="openSmall" title="Open data" aria-label="Open data" data-i="folder"></button>
+      </header>
+      <div class="mast">
+        <div class="heading"><h1 id="title">assets</h1><span id="total"></span></div>
+        <button id="export" class="primary"><span data-i="download"></span><span>Export<span class="long"> JSON</span></span></button>
+      </div>
+      <div class="tabs" role="group" aria-label="View">
+        <button class="tab" data-tab="grid" aria-pressed="true"><span data-i="table"></span>Table</button>
+        <button class="tab" data-tab="json" aria-pressed="false"><span data-i="code"></span>JSON</button>
+        <button class="tab" data-tab="schema" aria-pressed="false"><span data-i="bars"></span>Schema</button>
+      </div>
+      <div class="controls">
+        <label class="search"><span data-i="search"></span><input type="search" id="search" placeholder="Search documents" aria-label="Search documents" autocomplete="off"><kbd>/</kbd></label>
+        <button id="filter"><span data-i="filter"></span>Filter</button>
+        <button id="sort" aria-label="Sort documents" title="Sort documents"><span data-i="sort"></span><span class="long">Sort</span></button>
+      </div>
+      <div id="pills" hidden></div>
+      <div id="feedback" aria-live="polite" hidden></div>
+      <div class="split" id="split">
+        <section id="results" aria-label="Documents">
+          <div id="view" tabindex="0"></div>
+          <footer class="pager">
+            <span id="range" aria-live="polite"></span>
+            <label class="size">Rows
+              <select id="size" aria-label="Rows per page">
+                <option>10</option><option selected>25</option><option>50</option><option>100</option>
+              </select>
+            </label>
+            <div><button class="ghost iconbtn" aria-label="Previous page" id="prev" data-i="left"></button>
+            <button class="ghost iconbtn" aria-label="Next page" id="next" data-i="right"></button></div>
+          </footer>
+        </section>
+        <aside id="inspector" aria-label="Document inspector" hidden>
+          <header>
+            <span data-i="file"></span><strong>Document</strong>
+            <button class="ghost iconbtn" id="copy" title="Copy document as JSON" aria-label="Copy document as JSON" data-i="copy"></button>
+            <button class="ghost iconbtn" id="close" title="Close inspector" aria-label="Close inspector" data-i="x"></button>
+          </header>
+          <div id="document"></div>
+          <footer class="inspectFoot"><span id="position"></span><button class="ghost iconbtn" id="up" aria-label="Previous document" data-i="up"></button><button class="ghost iconbtn" id="down" aria-label="Next document" data-i="down"></button></footer>
+        </aside>
+      </div>
+    </main>
+    <dialog id="dialog" aria-labelledby="dialogTitle">
+      <form id="form">
+        <header><h2 id="dialogTitle"></h2><button type="button" class="ghost iconbtn" aria-label="Close" data-i="x" id="dismiss"></button></header>
+        <div id="fields"></div>
+        <div id="problem" role="alert"></div>
+        <footer><button type="button" id="cancel">Cancel</button><button class="primary" id="apply">Apply filter</button></footer>
+      </form>
+    </dialog>
+    <input type="file" accept=".json,.vdon,.sql,.vj" id="pick" hidden>
+    <div id="drop" hidden>Drop a file to open it locally</div>
+    <div id="toast" role="status" hidden></div>
+  </div>
+  <script defer src="model.js"></script>
+  <script defer src="app.js"></script>
+</body>
+</html>
