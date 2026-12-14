@@ -27,6 +27,14 @@ try {
 }
 ```
 
+For fast application startup, try the opted-in **paged** snapshot reader:
+
+```sh
+node src/cli.ts pack-paged examples/catalog.vdon catalog-paged.vindb
+```
+
+Open it with `openPagedSync("catalog-paged.vindb")` from the TypeScript API. It verifies the manifest and each page as it reaches it. For an up-front full check, use `verify-packed` or the ordinary `openPacked()` API. The paged reader intentionally doesn't claim unopened pages are intact.
+
 ## VDON Studio for macOS
 
 [Build Studio](macos/README.md) for a native, syntax-highlighted editor and preview pane. [Run VDON queries](docs/interpreter.md) with field filters such as `where item.rarity == 'rare' and price <= 25`. The bundled `run-vdon` interpreter runs VDON data queries directly without compiling them to `.vindb`.
