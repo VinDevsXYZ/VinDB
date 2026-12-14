@@ -42,3 +42,7 @@ await restoreJournal("./catalog.backup.vj", "./catalog-restored.vj");
 | Production primary, power-loss, fleet failover | Not certified; require hardware/fault testing, disk exhaustion, backup monitoring, compaction and bounded startup, single-authority rollout, and failover design/testing |
 
 Do not route real messages, payments or accounts to this preview. Next pilot is a rebuildable non-sensitive catalog, with the previous store retained. Do not cut over the source of truth based on the synthetic tests.
+
+## Native journal codec measurement
+
+On Apple M3 Pro with Go 1.24.4, three runs of `cd engine && go test -run '^$' -bench BenchmarkJournalFormats -benchmem -count=3` encoded, framed and decoded the same two-document batch. Legacy JSON: 395 bytes/frame, 5.98–6.05 µs/op. Native typed VDON: 300 bytes/frame, 3.67–3.73 µs/op. These measurements exclude file writes and `F_FULLFSYNC`; don't read the codec result as a commit-latency gain. No checksum or durability guarantee was removed.
