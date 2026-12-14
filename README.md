@@ -1,6 +1,6 @@
 # VinDB
 
-**Write VDON. Read VinDB.** `.vdon` is the human-editable, indentation-based catalog format. `.vindb` is the compiled, typed, single-file snapshot with a binary ID index. The TypeScript reader opens it directly in-process without a Go child or JSON serialization per lookup. JSON and supported SQL dumps are interchange formats, not the database's storage format.
+Edit documents in `.vdon`, an indentation-based text format. Compile them to `.vindb` for indexed reads. The TypeScript reader opens the typed snapshot directly in your process, without starting Go or decoding JSON for each lookup. Import and export JSON and supported SQL dumps to move data between tools.
 
 **Status: alpha.** Packed `.vindb` is immutable. For mutable single-writer storage, use the [native VDON journal](docs/journal.md) with atomic commits, secondary equality indexes, and verified backups. The extracted v1 TypeScript engine opens legacy collections and is a separate compatibility path. No production migration, failover, or general SQL engine.
 
@@ -114,14 +114,10 @@ A VDON catalog is one editable file with footnotes shared across collections. Ru
 
 Write footnotes by hand or let VinDB factor out repeats and shared object fields when that reduces text size. The delta doesn't edit the anchor or any other row. Use indented text for editing; the engine maintains the indexed generation.
 
-## Recover damaged copies
+## Benchmarks
 
-See [protected files](docs/recovery.md) to recover corrupted or missing bytes from one parity-protected VDON or journal backup. Keep independent backups too.
-
-## Recent standalone work
-
-- [Performance candidate](PERFORMANCE-CANDIDATE.md): VDON parsing and writing, lazy dictionary decoding, opt-in indexed batches, and [queryable P3 compression](docs/paged-compression.md).
-- [Verified startup](VERIFIED-STARTUP.md): dictionary boundary storage and optional verified read-ahead, with paired timings and caveats.
+- [Performance candidate](docs/performance-candidate.md): VDON parsing and writing, lazy dictionary decoding, opt-in indexed batches, and [queryable P3 compression](docs/paged-compression.md).
+- [Verified startup](docs/boot-read-ahead.md): dictionary boundary storage and optional verified read-ahead, with paired timings and caveats.
 - [Kubernetes reference benchmark](docs/kubernetes-reference-benchmark.md): standalone text format versus reference-aware JSON, and when indexed projection helps.
 - [VDON Studio for macOS](macos/README.md): native editor and interpreter built from this source.
 

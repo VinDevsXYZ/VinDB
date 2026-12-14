@@ -15,3 +15,8 @@ node_modules/
 .vindb-*.previous
 .vindb-rewrite-stage-*
 .vindb-journal-*
+
+# Local Finder metadata and retired draft report paths.
+.DS_Store
+/PERFORMANCE-CANDIDATE.md
+/VERIFIED-STARTUP.md
