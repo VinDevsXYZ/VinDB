@@ -56,11 +56,11 @@ try{
   await packVDON("examples/catalog.vdon",packed);
   await desktop.locator("#pick").setInputFiles(packed);
   await desktop.locator("#title").getByText("Assets",{exact:true}).waitFor();
-  await desktop.locator('[data-tab="table"]').click();
+  await desktop.locator('[data-tab="grid"]').click();
   assert.match(await desktop.locator("#view").innerText(),/Harbor crane/);
   await pick("bad.vdon","Invalid");
   await desktop.waitForSelector("#feedback:not(.busy):visible");
-  assert.equal(await desktop.locator("#title").innerText(),"Inventory");
+  assert.equal(await desktop.locator("#title").innerText(),"Assets");
   await pick("local.json",'[{"title":"<b>test</b>","id":1,"code":1},{"title":"2","id":2,"code":"1"},{"id":3,"code":null},{"id":4}]');
   await desktop.locator("#title").getByText("local").waitFor();
   assert.equal(await desktop.locator("td b").count(),0);
