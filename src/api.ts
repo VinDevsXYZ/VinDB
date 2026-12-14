@@ -190,7 +190,18 @@ export async function openJournal(path: string, binary?: string) {
     const exited = new Promise<void>(done => child.once("close", () => done()));
     async function next() {
         const reply = await lines.next();
-        if (reply.done) throw new VinDBJournalError(diagnostic.trim() || "VinDB journal process exited", "uncertain");
+        if (reply.done) {
+            // stdout EOF and the final stderr chunk can be scheduled in either
+            // order. Drain both pipes briefly before reporting a failed open.
+            // A custom child that leaves stderr open must not block this path.
+            if (!diagnostic) {
+                await new Promise<void>(done => {
+                    const limit = setTimeout(done, 150);
+                    void exited.then(() => { clearTimeout(limit); done(); });
+                });
+            }
+            throw new VinDBJournalError(diagnostic.trim() || "VinDB journal process exited", "uncertain");
+        }
         const result = JSON.parse(reply.value);
         if (result.error) throw new VinDBJournalError(result.error, result.code);
         return result;

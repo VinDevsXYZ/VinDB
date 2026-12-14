@@ -116,3 +116,11 @@ test("partial crash tail is discarded; a full corrupt frame is never silently di
     await assert.rejects(openJournal(corrupt),/checksum/);
     assert.deepEqual(await readFile(corrupt),all);
 }));
+
+test("journal startup preserves the native diagnostic when stdout closes first", {skip:process.platform==="win32"}, ()=>fixture(async dir=>{
+    const child = join(dir, "late-stderr.cjs");
+    await writeFile(child, "#!/usr/bin/env node\n" +
+        "require('node:fs').closeSync(1);setTimeout(()=>{process.stderr.write('fixture checksum mismatch\\n');process.exitCode=1;},25);\n",
+        {mode:0o700});
+    await assert.rejects(openJournal(join(dir,"test.vj"),child),/fixture checksum mismatch/);
+}));
