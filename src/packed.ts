@@ -356,14 +356,52 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             if (pos !== t.bytes) fail("unindexed bytes");
             return all;
         }
-        return {
-            name, idField, count: t.count, findUnique, records,
-            findMany(ids: readonly ID[]) {
-                check();
-                if (!Array.isArray(ids) || ids.length > 256) throw Error("Expected at most 256 IDs");
-                return Array.from(ids, findUnique);
-            },
-        };
+        function findMany(ids: readonly ID[]) {
+            check();
+            if (!Array.isArray(ids) || ids.length > 256) throw Error("Expected at most 256 IDs");
+            if (!sparse || ids.length < 16) return Array.from(ids, findUnique);
+            const queries = Array.from(ids, (id, slot) => ({id, slot, hash: fingerprint(id)}));
+            queries.sort((a, b) => a.hash - b.hash);
+            const result = new Array<Document | null>(ids.length).fill(null);
+            const bounds = t.fences!;
+            let block = -1, lo = 0, hi: number;
+            for (const {id, slot, hash} of queries) {
+                if (block < 0 || bounds[block] < hash) {
+                    let start = block + 1, stop = bounds.length;
+                    while (start < stop) {
+                        const mid = (start + stop) >>> 1;
+                        if (bounds[mid] < hash) start = mid + 1;
+                        else stop = mid;
+                    }
+                    if (start === bounds.length) break;
+                    block = start;
+                    lo = block * BLOCK;
+                }
+                selectBlock(t, block);
+                let left = lo;
+                hi = Math.min((block + 1) * BLOCK, t.count);
+                while (left < hi) {
+                    const mid = (left + hi) >>> 1;
+                    if (buf.readUInt32LE(t.index + mid * width - base) < hash) left = mid + 1;
+                    else hi = mid;
+                }
+                lo = left;
+                expanded = 0;
+                for (let i = left; i < t.count; ++i) {
+                    if (i % BLOCK === 0) selectBlock(t, i / BLOCK);
+                    const entry = t.index + i * width;
+                    if (entryHash(entry) !== hash) break;
+                    const doc = row(t, entry);
+                    if (doc[idField] === id) {
+                        result[slot] = doc;
+                        break;
+                    }
+                    if (fingerprint(doc[idField] as ID) !== hash) fail("invalid indexed ID");
+                }
+            }
+            return result;
+        }
+        return { name, idField, count: t.count, findUnique, records, findMany };
     }
     const collections = Object.freeze([...tables.keys()]);
     return {

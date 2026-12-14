@@ -68,7 +68,7 @@ test("P2: pin file and verified pages, reject later damage on first access; eage
         } finally { await writer.close(); }
         assert.equal(x.findUnique(0)?.memo, "note-0");
         assert.deepEqual(db.readStats(), initial);
-        assert.throws(() => x.findUnique(4199), /page .*checksum/);
+        assert.throws(() => x.findMany([...Array(31).fill(0), 4199]), /page .*checksum/);
         assert.throws(() => x.findUnique(4199), /page .*checksum/);
         assert.throws(() => db.export(), /page .*checksum/);
         await assert.rejects(openPacked(file + ".old"), /page .*checksum/);
@@ -137,6 +137,12 @@ test("P2: cached index blocks preserve exact colliding IDs across a block bounda
     try{
         for(let pass=0;pass<3;pass++){
             assert.deepEqual(r.findMany([right,left,"absent",right]),[records[256],records[255],null,records[256]]);
+            const keys=[right,...after.slice(0,23),left,"absent",right,...before.slice(0,8)];
+            const found=r.findMany(keys);
+            assert.deepEqual(found,keys.map(id=>records.find(doc=>doc.id===id)??null));
+            (found[0]!.payload as {name:string}).name="batch mutation";
+            assert.deepEqual(found[26],records[256]);
+            assert.deepEqual(r.findUnique(right),records[256]);
             for(const doc of records)assert.deepEqual(r.findUnique(doc.id),doc);
             const returned=r.findUnique(right)!;
             (returned.payload as {name:string}).name="changed";

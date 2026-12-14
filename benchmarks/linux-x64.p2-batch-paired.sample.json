@@ -1,0 +1,60 @@
+{
+  "rows": 54888,
+  "unit": "microseconds per batch; p50, p95, p99",
+  "untimedPerReader": 200,
+  "timedPerReader": 600,
+  "benchmarks": [
+    {
+      "size": 32,
+      "baselineUs": [
+        54.12,
+        123.02,
+        174.02
+      ],
+      "candidateUs": [
+        54.54,
+        127.97,
+        162.49
+      ]
+    },
+    {
+      "size": 64,
+      "baselineUs": [
+        99.56,
+        197.5,
+        366.57
+      ],
+      "candidateUs": [
+        77.2,
+        162.7,
+        251.2
+      ]
+    },
+    {
+      "size": 128,
+      "baselineUs": [
+        196.17,
+        290.57,
+        490.33
+      ],
+      "candidateUs": [
+        152.22,
+        250.16,
+        303.54
+      ]
+    },
+    {
+      "size": 256,
+      "baselineUs": [
+        421.09,
+        691.75,
+        1171.31
+      ],
+      "candidateUs": [
+        340.11,
+        577.62,
+        1284.49
+      ]
+    }
+  ]
+}
