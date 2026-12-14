@@ -1,0 +1,87 @@
+{
+  "host": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v25.2.1",
+    "sqlite": "3.54.1"
+  },
+  "workload": {
+    "documents": 54888,
+    "openTrials": 600,
+    "distinctWarmIDs": 2400,
+    "warmLookupsPerMethod": 12000,
+    "verifiedEveryID": true,
+    "conditions": "Single Node process, synthetic catalog, OS cache not purged. 120 untimed rounds then all 120 orders x5 fresh handles through first materialized hit, excluding close. SQLite prepares a statement each open, WITHOUT ROWID; document or typed columns with nested JSON. Warm timings follow all-ID checks. P2 paged verifies only touched pages; eager modes checksum the whole snapshot and check every index entry."
+  },
+  "bytes": {
+    "vdon": 5614398,
+    "minifiedJSON": 9492822,
+    "p1": 2977130,
+    "p1Index": 658656,
+    "p2": 2824342,
+    "p2Index": 439104,
+    "p2Manifest": 11916,
+    "p2BytesAtOpen": 20108,
+    "p2BytesThroughFirst": {
+      "p50": 36492,
+      "p95": 44684,
+      "p99": 44684
+    },
+    "sqliteDocument": 11526144,
+    "sqliteColumns": 7389184
+  },
+  "openAndFirstMs": {
+    "p1Eager": {
+      "p50": 3.042,
+      "p95": 4.82,
+      "p99": 11.206
+    },
+    "p2Eager": {
+      "p50": 3.535,
+      "p95": 5.994,
+      "p99": 14.773
+    },
+    "p2Paged": {
+      "p50": 0.13,
+      "p95": 0.241,
+      "p99": 0.359
+    },
+    "sqliteDocument": {
+      "p50": 0.141,
+      "p95": 0.284,
+      "p99": 0.504
+    },
+    "sqliteColumns": {
+      "p50": 0.148,
+      "p95": 0.332,
+      "p99": 0.982
+    }
+  },
+  "warmLookupUs": {
+    "p1Eager": {
+      "p50": 1.166,
+      "p95": 1.459,
+      "p99": 1.667
+    },
+    "p2Eager": {
+      "p50": 1.042,
+      "p95": 1.416,
+      "p99": 1.584
+    },
+    "p2Paged": {
+      "p50": 1.666,
+      "p95": 2.167,
+      "p99": 2.625
+    },
+    "sqliteDocument": {
+      "p50": 8.625,
+      "p95": 11.625,
+      "p99": 35.916
+    },
+    "sqliteColumns": {
+      "p50": 7.083,
+      "p95": 9.417,
+      "p99": 12.292
+    }
+  }
+}

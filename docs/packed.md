@@ -48,15 +48,56 @@ try {
 
 `openPackedBytes(bytes)` takes an owned copy synchronously. The wrappers `packVDON(source, newPath)`, `unpackVDON(source, newPath)`, and `verifyPacked(path)` are asynchronous. `findUnique`, `findMany` (up to 256 IDs), `records` and `export` are synchronous; missing IDs return null. No child process runs per read. The returned documents are independent copies, including when a nested structure was factored out. Text round trips preserve document values and record order, not source comments, quoting, whitespace, or original anchor numbers. Explicit deltas resolve when compiling, and the text writer can refactor shared values on unpack.
 
+## Open a large catalog without loading every row
+
+Use a P2 snapshot for sparse local reads. The default `pack` command continues to write P1. Both versions work with `openPacked`, `openPackedBytes`, `verify-packed`, `unpack` and byte-exact archive protection. For example:
+
+```sh
+node src/cli.ts pack-paged catalog.vdon catalog-paged.vindb
+node src/cli.ts verify-packed catalog-paged.vindb
+```
+
+```ts
+import { openPagedSync } from "./src/api.ts";
+
+// Or compile once with await packPagedVDON(source, newFile).
+const db = openPagedSync("catalog-paged.vindb");
+try {
+    console.log(db.collection("Assets").findUnique("hull"));
+    console.log(db.readStats()); // verifiedPages, totalPages, bytesRead, etc.
+} finally {
+    db.close(); // release the descriptor and page cache
+}
+```
+
+**Verification timing is a choice.** The default eager readers checksum all bytes and validate the dictionary and every index entry before returning. `openPagedSync` accepts only P2. It opens a fresh descriptor and validates the manifest, schema and dictionary, then verifies each 8 KiB body page against the pinned manifest before decoding it. An unrelated damaged page can remain undetected until touched. A damaged page throws, never returns a false miss. Run `verify-packed` before distributing files or when you need a full semantic check, including every ID and row. Digests detect accidental damage, not substitution of a file with another valid one.
+
+Pages are private to one handle and retained until close. Replacing the path does not switch an existing handle to the new file. Reopen to see a new snapshot. Large dictionaries, many collections or whole scans reduce the startup and memory advantage. Calls are synchronous: prefer a worker thread if a page fault must not block your event loop.
+
 ## Encoding and limits
 
-- Magic: `VINDBP1\n`. The file ends with the SHA-256 digest of every preceding byte. This detects accidental corruption, not an attacker replacing both file and digest. Use trusted local files. The TS reader validates this digest once on a private whole-file buffer, then validates dictionary and index layout; run `verify-packed` for a complete semantic scan of every row, ID and byte range.
+- P1 magic: `VINDBP1\n`. The file ends with the SHA-256 digest of every preceding byte. This detects accidental corruption, not an attacker replacing both file and digest. Use trusted local files. The TS reader validates this digest once on a private whole-file buffer, then validates dictionary and index layout; run `verify-packed` for a complete semantic scan of every row, ID and byte range.
 - Integers in the layout use little-endian uint32. The header contains collection and dictionary counts. Shared top-level cells are stored once across collections only when they reduce total bytes. References are five bytes. Dictionary entries and UTF-8 text use a length prefix.
-- Each table stores its name and field list (key first), row count, data size, sorted index and typed row bytes in source order. The 12-byte index entry holds a 32-bit FNV-1a fingerprint of the typed key, a relative row offset and a row length. Binary search narrows to a fingerprint range. The reader compares **the actual typed key** to disambiguate collisions. A 16 KiB in-memory prefix table per collection avoids decoding unrelated index partitions. It does not materialize a map of documents.
+- In P1 each table stores its name and field list (key first), row count, data size, sorted index and typed row bytes in source order. The 12-byte index entry holds a 32-bit FNV-1a fingerprint of the typed key, a relative row offset and a row length. Binary search narrows to a fingerprint range. The reader compares **the actual typed key** to disambiguate collisions. A 16 KiB in-memory prefix table per collection avoids decoding unrelated index partitions. It does not materialize a map of documents.
+- P2 starts with `VINDBP2\n`, body byte count and boundary count, followed by the SHA-256 of each consecutive body page (the last may be short), then one maximum fingerprint per 256-entry index block in collection order. A 32-byte SHA-256 over that entire manifest precedes the body. The body uses the same collection, dictionary and cell encoding, but an 8-byte index entry (fingerprint, offset) points to a canonical unsigned LEB128 row length and typed cells. Sparse lookups binary-search the boundary list, check the selected block and compare the actual ID even across a collision boundary. The eager reader builds its usual prefix table.
 - Tags represent missing, null, false, true, unsigned integer, decimal literal, string, array, object, or a dictionary reference. Non-uint32 numeric literals keep their lexical representation in storage; JavaScript reads use Number semantics. Keep exact decimals and large integers as strings. String and number IDs are distinct.
-- For trusted, rebuildable catalogs: 256 MiB source/packed size and 256 MiB expanded typed rows, 128 collections, 1 million total records, 1,024 fields, 16 million table cells, 16 MiB per encoded row, nesting up to 48. Compiler and full verification memory can substantially exceed file size. Normal TS reads hold the whole packed file in RAM. No partial loading, live transactions, multi-host replication, authentication or production migration is implied.
+- For trusted, rebuildable catalogs: 256 MiB source/packed size and 256 MiB expanded typed rows, 128 collections, 1 million total records, 1,024 fields, 16 million table cells, 16 MiB per encoded row, nesting up to 48. Compiler and full verification memory can substantially exceed file size. Eager TS reads hold the whole packed file in RAM. No live transactions, multi-host replication, authentication or production migration is implied.
 
-## Same-machine read comparison
+## Same-machine P2 read comparison
+
+Run `node benchmarks/packed-startup.ts` after building the engine. [Mac arm64 sample](../benchmarks/mac-arm64.packed-startup.sample.json): Node 25.2.1, SQLite 3.54.1, 54,888 synthetic documents. Every path was checked against every ID. The test balances all 120 orders of the five paths, repeated five times, after 120 untimed rounds. Startup is open through the first fully materialized hit, excluding close. It is **not** process startup or a cold-disk test: the OS cache was not purged. SQLite opens a read-only WITHOUT ROWID database and prepares its primary-key query per handle. The two layouts store JSON documents or typed columns with nested metadata as JSON.
+
+| Read path | Open + first, median | Open + first, p95 | Warm median |
+| --- | ---: | ---: | ---: |
+| P2, verified on demand | 0.130 ms | 0.241 ms | 1.666 µs |
+| P1, whole file | 3.042 ms | 4.820 ms | 1.166 µs |
+| P2, whole file | 3.535 ms | 5.994 ms | 1.042 µs |
+| SQLite, document | 0.141 ms | 0.284 ms | 8.625 µs |
+| SQLite, columns | 0.148 ms | 0.332 ms | 7.083 µs |
+
+The P2 file was **2,824,342 bytes**, including 439,104 index bytes and 11,916 manifest bytes. P1 was 2,977,130 bytes including a 658,656-byte index. P2 reads requested 20,108 bytes at open, 36,492 through the median first hit, and eventually the entire file for the all-ID check. These are application bytes, not physical disk traffic. Warm timings use 2,400 IDs over five passes after the all-ID check. The on-demand path traded some warmed speed for a much smaller initial read. Its startup lead over SQLite was narrow and may reverse elsewhere. These are immutable catalog lookups, not transaction, cache-cold or server benchmarks.
+
+## Earlier P1 read comparison
 
 Run `node benchmarks/packed.ts` after building. [Recorded sample](../benchmarks/mac-arm64.packed.sample.json): Node 25.2.1, Darwin arm64, SQLite 3.54.1; 54,888 synthetic items, all checked by ID. Ten open/first trials and five passes over 2,400 exact IDs (12,000 warm single-document reads per path). The OS cache was not flushed. SQLite uses a prepared primary-key lookup on a WITHOUT ROWID table and parses the stored document; it does not read and checksum the entire database at startup.
 
