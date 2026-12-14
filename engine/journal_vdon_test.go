@@ -143,3 +143,27 @@ func BenchmarkJournalFormats(b *testing.B) {
 		})
 	}
 }
+
+func FuzzNativeVDONRoundTrip(f *testing.F) {
+	for _, sample := range []string{`{"a":[false,"b",null,1e-3]}`, `["\ud800","\uFFFD","\uD83D\uDE03"]`, `-0`, `{"a":"1"}`, `"a\n"`} {
+		f.Add(sample)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 65536 {
+			return
+		}
+		packed, e := nativeValue(nil, json.RawMessage(raw))
+		if e != nil {
+			return
+		}
+		c := nativeCursor{packed}
+		decoded, e := c.value(nil, 0)
+		if e != nil || len(c.p) != 0 || !json.Valid(decoded) {
+			t.Fatalf("invalid replay for %q: %q %v", raw, decoded, e)
+		}
+		canonical, e := nativeValue(nil, decoded)
+		if e != nil || !bytes.Equal(canonical, packed) {
+			t.Fatalf("mismatched native bytes: %q -> %q (%v)", raw, decoded, e)
+		}
+	})
+}
