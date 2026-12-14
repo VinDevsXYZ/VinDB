@@ -1,0 +1,40 @@
+{
+  "source": "https://github.com/kubernetes/kubernetes/blob/v1.34.0/api/openapi-spec/v3/apis__apps__v1_openapi.json",
+  "fixtureSha256": "147ad5dbbda4995e97bddca19381e6cac57c3597a06d8a0b02e4c4a6936ea325",
+  "originalBytes": 890002,
+  "nodesInDocument": 161,
+  "rootSchemas": [
+    "io.k8s.api.apps.v1.Deployment",
+    "io.k8s.api.apps.v1.DaemonSet",
+    "io.k8s.api.apps.v1.StatefulSet",
+    "io.k8s.api.apps.v1.ReplicaSet"
+  ],
+  "reachableNodes": 141,
+  "referenceEdges": 222,
+  "distinctReferenceTargets": 137,
+  "method": "One normalized collection with named schema nodes for every reachable reference. Both JSON and VDON preserve identical standard OpenAPI $ref edges. Expanded variant contains four fully inlined detached top-level schemas in both formats. No external fetch or cycle resolution. Scope excludes OpenAPI paths, parameters outside the named schemas, and unselected definitions.",
+  "referencePreserved": {
+    "rows": 141,
+    "json": {
+      "bytes": 245292,
+      "gzipBytes": 50764
+    },
+    "vdon": {
+      "bytes": 251127,
+      "gzipBytes": 51398
+    },
+    "textAnchors": 14
+  },
+  "materialized": {
+    "rows": 4,
+    "json": {
+      "bytes": 1764687,
+      "gzipBytes": 286246
+    },
+    "vdon": {
+      "bytes": 1833150,
+      "gzipBytes": 300872
+    },
+    "textAnchors": 1
+  }
+}

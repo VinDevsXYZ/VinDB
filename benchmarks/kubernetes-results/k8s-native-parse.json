@@ -1,0 +1,28 @@
+{
+  "go": "go1.24.11",
+  "materialized": {
+    "json": {
+      "n": 30,
+      "p50Ms": 10.244745,
+      "p95Ms": 12.312574
+    },
+    "vdon": {
+      "n": 30,
+      "p50Ms": 12.427958,
+      "p95Ms": 14.827884
+    }
+  },
+  "referencePreserved": {
+    "json": {
+      "n": 30,
+      "p50Ms": 1.457679,
+      "p95Ms": 2.203654
+    },
+    "vdon": {
+      "n": 30,
+      "p50Ms": 2.013287,
+      "p95Ms": 2.82451
+    }
+  },
+  "timing": "Warm in-process parsing into the same Go record representation, reads outside timer, no graph validation/resolution included in timed interval."
+}
