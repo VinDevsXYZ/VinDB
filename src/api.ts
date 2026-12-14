@@ -159,6 +159,11 @@ export const formatVDONCatalog = async (input: readonly BuildInput[], binary?: s
 
 export type JournalPatch = { id: string | number; set?: Document; unset?: readonly string[] };
 export type JournalChange = { put: Document } | { delete: string | number } | { patch: JournalPatch };
+export type JournalScalar = string | number | boolean | null;
+export type JournalRange = {
+    gt?: JournalScalar; gte?: JournalScalar; lt?: JournalScalar; lte?: JournalScalar;
+    order?: "asc" | "desc"; limit?: number; after?: string;
+};
 export type JournalSchema = { collection: string; idField: string; indexes?: string[] };
 
 export const createJournal = (path: string, schema: JournalSchema, binary?: string) =>
@@ -241,6 +246,8 @@ export async function openJournal(path: string, binary?: string) {
         get: (id: string | number) => request<{record:Document | null;revision:number}>({op:"get",id}),
         find: (field: string, value: string | number | boolean | null, limit = 100) =>
             request<{records:Document[];total:number;revision:number}>({op:"find",field,value,limit}),
+        range: (field: string, options: JournalRange = {}) =>
+            request<{records:Document[];revision:number;next:string|null}>({op:"range",range:{...options,field,limit:options.limit??100}}),
         commit: (expectedRevision: number, changes: readonly JournalChange[]) =>
             request<{revision:number}>({op:"commit",expectedRevision,changes}),
         backup: (path: string) => request<{revision:number}>({op:"backup",path:resolve(path)}),

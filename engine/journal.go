@@ -47,6 +47,8 @@ type journal struct {
 	recovered int64
 	native    bool
 	observe   func(journalEvent) error
+	ordered   journalOrderedCache
+	cursorKey []byte
 }
 type journalRequest struct {
 	Op       string          `json:"op"`
@@ -57,6 +59,7 @@ type journalRequest struct {
 	Expected *uint64         `json:"expectedRevision,omitempty"`
 	Changes  []mutation      `json:"changes,omitempty"`
 	Path     string          `json:"path,omitempty"`
+	Range    *journalRange   `json:"range,omitempty"`
 }
 
 func strictJSON(data []byte, v any) error {
@@ -375,6 +378,7 @@ func (j *journal) index(k string, r Record, add bool) {
 	}
 }
 func (j *journal) apply(keys []string, event journalEvent) {
+	j.ordered = journalOrderedCache{}
 	for i, k := range keys {
 		j.index(k, j.rows[k], false)
 		if r := event.Changes[i].Put; r != nil {
@@ -482,6 +486,8 @@ func (j *journal) request(q journalRequest) (map[string]any, error) {
 			rows = append(rows, j.rows[k])
 		}
 		reply["records"] = rows
+	case "range":
+		return j.rangeReply(q.Range)
 	case "commit":
 		if e := j.transact(q.Expected, q.Changes); e != nil {
 			return nil, e
