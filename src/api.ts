@@ -287,14 +287,17 @@ export const checkProtected = (archive: string, binary?: string) =>
 export const recoverFile = (archive: string, destination: string, binary?: string) =>
     protectedFileCommand("recover", archive, destination, binary);
 
-export { openPacked, openPackedBytes } from "./packed.ts";
+export { openPacked, openPackedBytes, openPagedSync } from "./packed.ts";
 /** Compile a hand-editable .vdon catalog into one new .vindb snapshot. */
 export const packVDON = (source: string, destination: string, binary?: string) =>
     command(["pack", resolve(source), resolve(destination)], undefined, binary);
+/** Compile a new page-verified P2 snapshot for openPagedSync or eager readers. */
+export const packPagedVDON = (source: string, destination: string, binary?: string) =>
+    command(["pack-paged", resolve(source), resolve(destination)], undefined, binary);
 /** Write a fresh indented .vdon catalog; lexical formatting may normalize. */
 export const unpackVDON = (source: string, destination: string, binary?: string) =>
     command(["unpack", resolve(source), resolve(destination)], undefined, binary);
-/** Verify the whole-file digest, schema, index coverage, keys and every cell. */
+/** Verify all checksums, schema, index coverage, keys and every cell. */
 export const verifyPacked = async (source: string, binary?: string): Promise<{collections:number; records:number; bytes:number}> =>
     JSON.parse(await nativeOutput(["verify-packed", resolve(source)], undefined, binary));
 

@@ -2,7 +2,9 @@ package main
 
 // VINDBP1 is the compiled, immutable representation of an editable VDON
 // catalog. It has no JSON envelopes, persisted JSON values or JSON indexes.
-// All lengths, counts, hashes and offsets are uint32 little-endian.
+// VINDBP2 shares its typed cells, but adds independently verifiable pages
+// and replaces the length word in each index entry with a row uvarint.
+// Fixed-width lengths, counts, hashes and offsets are uint32 little-endian.
 import (
 	"bytes"
 	"crypto/sha256"
@@ -19,12 +21,16 @@ import (
 )
 
 const (
-	packMagic  = "VINDBP1\n"
-	packLimit  = 256 << 20
-	packRows   = 1_000_000
-	packFields = 1024
-	packDepth  = 48
-	packEntry  = 12
+	packMagic      = "VINDBP1\n"
+	packPagedMagic = "VINDBP2\n"
+	packPage       = 8192
+	packBlock      = 256
+	packPagedEntry = 8
+	packLimit      = 256 << 20
+	packRows       = 1_000_000
+	packFields     = 1024
+	packDepth      = 48
+	packEntry      = 12
 )
 const (
 	pMissing byte = iota
@@ -124,8 +130,8 @@ func (b *packBuffer) value(v any, depth int) error {
 }
 
 type packedIndexEntry struct {
-	hash           uint32
-	offset, length int
+	hash                   uint32
+	offset, length, prefix int
 }
 type packTable struct {
 	name   string
@@ -135,6 +141,14 @@ type packTable struct {
 }
 
 func encodePacked(all []Input) ([]byte, error) {
+	return encodePackedVersion(all, false)
+}
+
+func encodePackedPaged(all []Input) ([]byte, error) {
+	return encodePackedVersion(all, true)
+}
+
+func encodePackedVersion(all []Input, paged bool) ([]byte, error) {
 	if len(all) < 1 || len(all) > 128 {
 		return nil, fmt.Errorf("expected 1 to 128 packed collections")
 	}
@@ -223,12 +237,19 @@ func encodePacked(all []Input) ([]byte, error) {
 		return nil, fmt.Errorf("too many packed dictionary entries")
 	}
 	sort.Strings(values)
-	b := packBuffer(packMagic)
+	var b packBuffer
+	var fences []uint32
+	width := packEntry
+	if paged {
+		width = packPagedEntry
+	} else {
+		b = packBuffer(packMagic)
+	}
 	b.u32(len(tables))
 	b.u32(len(values))
-	refs := map[string]int{}
+	refs := map[string]packBuffer{}
 	for i, v := range values {
-		refs[v] = i
+		refs[v] = binary.LittleEndian.AppendUint32(packBuffer{pRef}, uint32(i))
 		b.text(v)
 	}
 	for _, t := range tables {
@@ -241,26 +262,29 @@ func encodePacked(all []Input) ([]byte, error) {
 		lengthAt := len(b)
 		b.u32(0)
 		indexAt := len(b)
-		b = append(b, make([]byte, len(t.rows)*packEntry)...)
+		b = append(b, make([]byte, len(t.rows)*width)...)
 		start := len(b)
 		entries := make([]packedIndexEntry, len(t.rows))
 		for i, cells := range t.rows {
 			offset := len(b)
+			size := 0
 			for col, c := range cells {
 				if c == nil {
-					b.tag(pMissing)
-					continue
-				}
-				if col > 0 && len(c) > 5 && len(c) <= 1024 {
+					cells[col] = packBuffer{pMissing}
+				} else if col > 0 && len(c) > 5 && len(c) <= 1024 {
 					if ref, ok := refs[string(c)]; ok {
-						b.tag(pRef)
-						b.u32(ref)
-						continue
+						cells[col] = ref
 					}
 				}
-				b = append(b, c...)
+				size += len(cells[col])
 			}
-			entries[i] = packedIndexEntry{packedHash(t.keys[i]), offset - start, len(b) - offset}
+			if paged {
+				b = binary.AppendUvarint(b, uint64(size))
+			}
+			for _, cell := range cells {
+				b = append(b, cell...)
+			}
+			entries[i] = packedIndexEntry{hash: packedHash(t.keys[i]), offset: offset - start, length: size}
 			if len(b) > packLimit-sha256.Size {
 				return nil, fmt.Errorf("packed snapshot exceeds 256 MiB")
 			}
@@ -271,17 +295,78 @@ func encodePacked(all []Input) ([]byte, error) {
 			return a.hash < c.hash || (a.hash == c.hash && a.offset < c.offset)
 		})
 		for i, r := range entries {
-			entry := b[indexAt+i*packEntry:]
+			entry := b[indexAt+i*width:]
 			binary.LittleEndian.PutUint32(entry, r.hash)
 			binary.LittleEndian.PutUint32(entry[4:], uint32(r.offset))
-			binary.LittleEndian.PutUint32(entry[8:], uint32(r.length))
+			if !paged {
+				binary.LittleEndian.PutUint32(entry[8:], uint32(r.length))
+			} else if (i+1)%packBlock == 0 || i+1 == len(entries) {
+				fences = append(fences, r.hash)
+			}
 		}
+	}
+	if paged {
+		return wrapPaged(b, fences)
 	}
 	if len(b) > packLimit-sha256.Size {
 		return nil, fmt.Errorf("packed snapshot exceeds 256 MiB")
 	}
 	h := sha256.Sum256(b)
 	return append(b, h[:]...), nil
+}
+
+// The manifest pins every page hash and each sorted index block's maximum
+// fingerprint. The root hash detects damage; it is not a signature.
+func wrapPaged(body []byte, fences []uint32) ([]byte, error) {
+	pages := (len(body) + packPage - 1) / packPage
+	size := 16 + pages*sha256.Size + len(fences)*4 + sha256.Size + len(body)
+	if size > packLimit {
+		return nil, fmt.Errorf("paged snapshot exceeds 256 MiB")
+	}
+	result := make(packBuffer, 0, size)
+	result = append(result, packPagedMagic...)
+	result.u32(len(body))
+	result.u32(len(fences))
+	for from := 0; from < len(body); from += packPage {
+		hash := sha256.Sum256(body[from:min(from+packPage, len(body))])
+		result = append(result, hash[:]...)
+	}
+	for _, fence := range fences {
+		result = binary.LittleEndian.AppendUint32(result, fence)
+	}
+	root := sha256.Sum256(result)
+	result = append(result, root[:]...)
+	return append(result, body...), nil
+}
+
+func unwrapPaged(data []byte) (body, fences []byte, err error) {
+	// Bound unverified counts before calculating offsets or slicing.
+	if len(data) < 16 || len(data) > packLimit || string(data[:8]) != packPagedMagic {
+		return nil, nil, fmt.Errorf("invalid VINDBP2 header")
+	}
+	size, n := int(binary.LittleEndian.Uint32(data[8:])), int(binary.LittleEndian.Uint32(data[12:]))
+	if size < 8 || size > packLimit || n < 0 || n > (packRows+packBlock-1)/packBlock+128 {
+		return nil, nil, fmt.Errorf("invalid packed manifest counts")
+	}
+	pages := (size + packPage - 1) / packPage
+	end := 16 + pages*sha256.Size + 4*n
+	if len(data) != end+sha256.Size+size {
+		return nil, nil, fmt.Errorf("invalid packed manifest size")
+	}
+	root := sha256.Sum256(data[:end])
+	if !bytes.Equal(data[end:end+sha256.Size], root[:]) {
+		return nil, nil, fmt.Errorf("packed manifest checksum mismatch")
+	}
+	body = data[end+sha256.Size:]
+	for page := 0; page < pages; page++ {
+		from := page * packPage
+		hash := sha256.Sum256(body[from:min(from+packPage, size)])
+		start := 16 + page*sha256.Size
+		if !bytes.Equal(data[start:start+sha256.Size], hash[:]) {
+			return nil, nil, fmt.Errorf("packed page %d checksum mismatch", page)
+		}
+	}
+	return body, data[16+pages*sha256.Size : end], nil
 }
 
 // Unpacking validates the complete logical layout, including untouched rows.
@@ -401,15 +486,28 @@ func (r *packedCursor) value(depth int, dict []json.RawMessage) (json.RawMessage
 }
 
 func decodePacked(data []byte) ([]Input, error) {
-	if len(data) < 16+sha256.Size || len(data) > packLimit || string(data[:8]) != packMagic {
-		return nil, fmt.Errorf("invalid VINDBP1 snapshot")
+	var body, fences []byte
+	paged := len(data) >= 8 && string(data[:8]) == packPagedMagic
+	width := packEntry
+	if paged {
+		var err error
+		body, fences, err = unwrapPaged(data)
+		if err != nil {
+			return nil, err
+		}
+		width = packPagedEntry
+	} else {
+		if len(data) < 16+sha256.Size || len(data) > packLimit || string(data[:8]) != packMagic {
+			return nil, fmt.Errorf("invalid VINDBP1 or VINDBP2 snapshot")
+		}
+		signed := data[:len(data)-sha256.Size]
+		sum := sha256.Sum256(signed)
+		if !bytes.Equal(data[len(signed):], sum[:]) {
+			return nil, fmt.Errorf("packed snapshot checksum mismatch")
+		}
+		body = signed[8:]
 	}
-	body := data[:len(data)-sha256.Size]
-	sum := sha256.Sum256(body)
-	if !bytes.Equal(data[len(body):], sum[:]) {
-		return nil, fmt.Errorf("packed snapshot checksum mismatch")
-	}
-	cur := packedCursor{body[8:]}
+	cur := packedCursor{body}
 	nc, e := cur.n(128)
 	if e != nil || nc < 1 {
 		return nil, fmt.Errorf("invalid packed collections")
@@ -466,7 +564,7 @@ func decodePacked(data []byte) ([]Input, error) {
 		if e != nil {
 			return nil, e
 		}
-		index, e := cur.take(n * packEntry)
+		index, e := cur.take(n * width)
 		if e != nil {
 			return nil, e
 		}
@@ -476,9 +574,27 @@ func decodePacked(data []byte) ([]Input, error) {
 		}
 		entries := make([]packedIndexEntry, n)
 		for j := 0; j < n; j++ {
-			b := index[j*packEntry:]
-			v := packedIndexEntry{binary.LittleEndian.Uint32(b), int(binary.LittleEndian.Uint32(b[4:])), int(binary.LittleEndian.Uint32(b[8:]))}
-			if v.length < 1 || v.length > maxRow || v.offset < 0 || v.offset > len(rows)-v.length {
+			b := index[j*width:]
+			v := packedIndexEntry{hash: binary.LittleEndian.Uint32(b), offset: int(binary.LittleEndian.Uint32(b[4:]))}
+			if paged {
+				if v.offset < 0 || v.offset >= len(rows) {
+					return nil, fmt.Errorf("invalid packed row address")
+				}
+				length, prefix := binary.Uvarint(rows[v.offset:])
+				if prefix < 1 || prefix > 4 || length < 1 || length > maxRow || (prefix > 1 && rows[v.offset+prefix-1] == 0) {
+					return nil, fmt.Errorf("invalid packed row length")
+				}
+				v.length, v.prefix = int(length), prefix
+				if (j+1)%packBlock == 0 || j+1 == n {
+					if len(fences) < 4 || binary.LittleEndian.Uint32(fences) != v.hash {
+						return nil, fmt.Errorf("invalid packed index boundary")
+					}
+					fences = fences[4:]
+				}
+			} else {
+				v.length = int(binary.LittleEndian.Uint32(b[8:]))
+			}
+			if v.length < 1 || v.length > maxRow || v.offset < 0 || v.offset > len(rows)-v.length-v.prefix {
 				return nil, fmt.Errorf("invalid packed row address")
 			}
 			if j > 0 && (v.hash < entries[j-1].hash || (v.hash == entries[j-1].hash && v.offset <= entries[j-1].offset)) {
@@ -494,6 +610,7 @@ func decodePacked(data []byte) ([]Input, error) {
 			if v.offset != offset {
 				return nil, fmt.Errorf("packed row gap or overlap")
 			}
+			offset += v.prefix
 			row := packedCursor{rows[offset : offset+v.length]}
 			offset += v.length
 			item := Record{}
@@ -525,7 +642,7 @@ func decodePacked(data []byte) ([]Input, error) {
 		}
 		all[i] = Input{Collection: name, IDField: fields[0], Records: items}
 	}
-	if len(cur.rest) != 0 {
+	if len(cur.rest) != 0 || len(fences) != 0 {
 		return nil, fmt.Errorf("trailing packed bytes")
 	}
 	return all, nil
@@ -533,7 +650,7 @@ func decodePacked(data []byte) ([]Input, error) {
 
 func packedCommand(args []string, out io.Writer) error {
 	if (args[0] == "verify-packed" && len(args) != 2) || (args[0] != "verify-packed" && len(args) != 3) {
-		return fmt.Errorf("usage: vindb pack|unpack INPUT NEW_FILE, or verify-packed FILE")
+		return fmt.Errorf("usage: vindb pack|pack-paged|unpack INPUT NEW_FILE, or verify-packed FILE")
 	}
 	src, e := os.OpenFile(args[1], os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
@@ -554,12 +671,12 @@ func packedCommand(args []string, out io.Writer) error {
 	if len(data) > packLimit || int64(len(data)) != st.Size() {
 		return fmt.Errorf("source changed or too large")
 	}
-	if args[0] == "pack" {
+	if args[0] == "pack" || args[0] == "pack-paged" {
 		catalog, e := readCatalog(bytes.NewReader(data))
 		if e != nil {
 			return e
 		}
-		encoded, e := encodePacked(catalog)
+		encoded, e := encodePackedVersion(catalog, args[0] == "pack-paged")
 		if e != nil {
 			return e
 		}

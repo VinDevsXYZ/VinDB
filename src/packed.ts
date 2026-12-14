@@ -1,10 +1,11 @@
-// A packed reader owns a private, SHA-256-verified immutable buffer. It never
-// spawns a helper, converts a document to JSON, or reopens the file per read.
+// One typed cell decoder for eager P1, eager P2 and opt-in paged P2 reads.
+// Only private, SHA-256-verified buffers reach this decoder.
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
 import type { BuildInput, Document } from "./api.ts";
+import { LIMIT, MAX_ROWS, MAGIC, PAGE, BLOCK, fail, openPages, verifyPages } from "./packed-pages.ts";
 
 type ID = string | number;
 type V = Document[string];
@@ -12,14 +13,13 @@ type Table = {
     fields: readonly string[];
     count: number;
     index: number;
-    prefixes: Uint32Array;
+    prefixes?: Uint32Array;
+    fences?: Uint32Array;
+    checked?: Uint8Array;
     data: number;
     bytes: number;
 };
-const LIMIT = 256 << 20;
 const MAX_ROW = 16 << 20;
-const ENTRY = 12;
-const MAX_ROWS = 1_000_000;
 const DIGEST = 32;
 function fingerprint(id: ID) {
     if (!(typeof id === "string" && id.length > 0 || typeof id === "number" && Number.isSafeInteger(id))) {
@@ -52,21 +52,47 @@ function copyAnchor(v: V): V {
     for (const k of Object.keys(v)) setField(obj, k, copyAnchor(v[k]));
     return obj;
 }
-function fail(reason: string): never { throw Error("Invalid packed VinDB: " + reason); }
 
-function makePacked(bytes: Buffer) {
-    let buf: Buffer = bytes;
-    let cursor = 8;
-    let end = buf.length - DIGEST;
-    if (end < 16 || buf.length > LIMIT || buf.toString("latin1", 0, 8) !== "VINDBP1\n") fail("expected a VINDBP1 snapshot");
-    const hash = createHash("sha256").update(buf.subarray(0, end)).digest();
-    if (!hash.equals(buf.subarray(end))) fail("checksum mismatch");
+function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
+    const full = !sparse && bytes.toString("latin1", 0, 8) === MAGIC ? verifyPages(bytes) : undefined;
+    const boundaries = sparse?.fences ?? full?.fences;
+    const paged = !!boundaries;
+    const width = paged ? 8 : 12;
+    let buf = full?.body ?? bytes;
+    let base = 0, cursor = paged ? 0 : 8;
+    let end = sparse?.size ?? (paged ? buf.length : buf.length - DIGEST);
+    if (!paged) {
+        if (end < 16 || buf.length > LIMIT || buf.toString("latin1", 0, 8) !== "VINDBP1\n")
+            fail("expected a VINDBP1 or VINDBP2 snapshot");
+        const hash = createHash("sha256").update(buf.subarray(0, end)).digest();
+        if (!hash.equals(buf.subarray(end))) fail("checksum mismatch");
+    }
+    // Positions are absolute in the body. For a sparse reader, a value that
+    // crosses a page boundary is assembled from independently checked pages.
+    function load(start: number, size: number) {
+        if (start >= base && start + size <= base + buf.length) return;
+        if (!sparse || start < 0 || start + size > sparse.size) fail("range out of bounds");
+        const page = Math.floor(start / PAGE);
+        const first = sparse.page(page);
+        const from = page * PAGE;
+        if (start + size <= from + first.length) {
+            buf = first;
+            base = from;
+            return;
+        }
+        const joined = Buffer.allocUnsafeSlow(size);
+        let n = first.copy(joined, 0, start - from);
+        for (let i = page + 1; n < size; i++) n += sparse.page(i).copy(joined, n);
+        buf = joined;
+        base = start;
+    }
     const tables = new Map<string, Table>();
     let closed = false;
     function check() { if (closed) throw Error("VinDB packed reader closed"); }
     function u32(max = 0xffffffff) {
         if (cursor + 4 > end) fail("truncated uint32");
-        const n = buf.readUInt32LE(cursor);
+        if (sparse) load(cursor, 4);
+        const n = buf.readUInt32LE(cursor - base);
         if (n > max) fail("length or count exceeds limit");
         cursor += 4;
         return n;
@@ -75,10 +101,11 @@ function makePacked(bytes: Buffer) {
         const length = u32(MAX_ROW), start = cursor;
         cursor += length;
         if (cursor > end) fail("truncated text");
-        const text = buf.toString("utf8", start, cursor);
+        if (sparse && length) load(start, length);
+        const text = buf.toString("utf8", start - base, cursor - base);
         // Invalid bytes always insert a replacement character. Only check
         // those candidates to distinguish a valid literal U+FFFD.
-        if (text.includes("\ufffd") && !isUtf8(buf.subarray(start, cursor))) fail("invalid UTF-8 text");
+        if (text.includes("\ufffd") && !isUtf8(buf.subarray(start - base, cursor - base))) fail("invalid UTF-8 text");
         return text;
     }
     const nTables = u32(128), nDict = u32(MAX_ROWS);
@@ -90,7 +117,7 @@ function makePacked(bytes: Buffer) {
     let expanded = 0;
     function value(depth: number, top: boolean): V | undefined {
         if (cursor >= end || depth > 48) fail("truncated or deeply nested value");
-        switch (buf[cursor++]) {
+        switch (buf[cursor++ - base]) {
             case 0: if (top) return undefined; break;
             case 1: return null;
             case 2: return false;
@@ -137,11 +164,12 @@ function makePacked(bytes: Buffer) {
         lengths[i] = n;
         const originalEnd = end;
         end = cursor + n;
+        if (sparse) load(cursor, n);
         anchors[i] = value(0, false)!;
         if (cursor !== end) fail("trailing dictionary bytes");
         end = originalEnd;
     }
-    let total = 0;
+    let total = 0, fencePos = 0;
     for (let i = 0; i < nTables; ++i) {
         const name = str();
         if (!/^[A-Za-z_][a-zA-Z0-9_]*$/.test(name) || tables.has(name)) fail("invalid collection name");
@@ -150,27 +178,88 @@ function makePacked(bytes: Buffer) {
         if (!fields[0] || new Set(fields).size !== nf) fail("invalid schema");
         const count = u32(MAX_ROWS - total), size = u32(LIMIT);
         total += count;
-        const index = cursor, data = cursor + count * ENTRY;
-        if (count * nf > 16_000_000 || data + size > end) fail("collection exceeds size bounds");
-        // A 16 KiB prefix table narrows a binary search to one 12-bit
-        // fingerprint range. No document objects are indexed in memory.
-        const prefixes = new Uint32Array(4097);
-        let prefix = 0, lastHash = -1, lastOffset = -1;
-        for (let j = 0; j < count; ++j) {
-            const h = u32(), offset = u32(size), length = u32(MAX_ROW);
-            if (h < lastHash || h === lastHash && offset <= lastOffset || !length || offset + length > size) fail("invalid index");
-            while (prefix <= (h >>> 20)) prefixes[prefix++] = j;
+        const index = cursor, data = cursor + count * width;
+        if (count * nf > 16_000_000 || data + size > end || (!count && size)) fail("collection exceeds size bounds");
+        const table: Table = { fields, count, index, data, bytes: size };
+        if (boundaries) {
+            const blocks = Math.ceil(count / BLOCK);
+            if (fencePos + blocks * 4 > boundaries.length) fail("truncated index directory");
+            const fences = table.fences = new Uint32Array(blocks);
+            for (let j = 0; j < blocks; j++, fencePos += 4) {
+                fences[j] = boundaries.readUInt32LE(fencePos);
+                if (j && fences[j] < fences[j - 1]) fail("unordered index directory");
+            }
+            if (sparse) table.checked = new Uint8Array(blocks);
+        }
+        tables.set(name, table);
+        cursor = data + size;
+    }
+    if (cursor !== end || fencePos !== (boundaries?.length ?? 0)) fail("trailing snapshot bytes");
+
+    function entryHash(entry: number) {
+        if (sparse) load(entry, width);
+        return buf.readUInt32LE(entry - base);
+    }
+    function position(t: Table, entry: number) {
+        if (sparse) load(entry, width);
+        cursor = t.data + buf.readUInt32LE(entry + 4 - base);
+        const limit = t.data + t.bytes;
+        let length: number;
+        if (paged) {
+            // Canonical unsigned LEB128 length, at most four bytes at 16 MiB.
+            if (cursor >= limit) fail("invalid row address");
+            if (sparse) load(cursor, Math.min(4, limit - cursor));
+            let byte = buf[cursor++ - base];
+            length = byte & 127;
+            for (let shift = 7; byte & 128; shift += 7) {
+                if (shift > 21 || cursor >= limit) fail("invalid row length");
+                byte = buf[cursor++ - base];
+                if (!byte) fail("noncanonical row length");
+                length |= (byte & 127) << shift;
+            }
+        } else {
+            length = buf.readUInt32LE(entry + 8);
+        }
+        end = cursor + length;
+        if (!length || length > MAX_ROW || end > limit) fail("invalid index row length");
+    }
+    function validateRange(t: Table, first: number, stop: number) {
+        let lastHash = first ? t.fences![first / BLOCK - 1] : -1;
+        let lastOffset = -1, prefix = 0;
+        for (let i = first; i < stop; i++) {
+            const entry = t.index + i * width;
+            const h = entryHash(entry), offset = buf.readUInt32LE(entry + 4 - base);
+            if (first && i === first && h === lastHash) {
+                if (entryHash(entry - width) !== h) fail("invalid collision boundary");
+                lastOffset = buf.readUInt32LE(entry - width + 4 - base);
+            }
+            if (h < lastHash || h === lastHash && offset <= lastOffset || offset >= t.bytes) fail("invalid index");
+            if (t.fences && ((i + 1) % BLOCK === 0 || i + 1 === t.count) && t.fences[Math.floor(i / BLOCK)] !== h)
+                fail("invalid index boundary");
+            if (t.prefixes) {
+                position(t, entry);
+                while (prefix <= (h >>> 20)) t.prefixes[prefix++] = i;
+            }
             lastHash = h;
             lastOffset = offset;
         }
-        prefixes.fill(count, prefix);
-        tables.set(name, { fields, count, index, data, bytes: size, prefixes });
-        cursor += size;
+        t.prefixes?.fill(t.count, prefix);
     }
-    if (cursor !== end) fail("trailing snapshot bytes");
+    if (!sparse) {
+        // Eager readers check every entry and build the original prefix table.
+        for (const t of tables.values()) {
+            t.prefixes = new Uint32Array(4097);
+            validateRange(t, 0, t.count);
+        }
+    }
+    function checkBlock(t: Table, block: number) {
+        if (!t.checked || t.checked[block]) return;
+        validateRange(t, block * BLOCK, Math.min(t.count, (block + 1) * BLOCK));
+        t.checked[block] = 1;
+    }
     function row(t: Table, entry: number): Document {
-        cursor = t.data + buf.readUInt32LE(entry + 4);
-        end = cursor + buf.readUInt32LE(entry + 8);
+        position(t, entry);
+        if (sparse) load(cursor, end - cursor);
         const doc: Document = {};
         for (const key of t.fields) {
             const v = value(0, true);
@@ -188,18 +277,38 @@ function makePacked(bytes: Buffer) {
         function findUnique(id: ID): Document | null {
             check();
             const h = fingerprint(id);
-            const prefix = h >>> 20;
-            let left = t.prefixes[prefix], right = t.prefixes[prefix + 1];
+            let left: number, right: number;
+            if (t.prefixes) {
+                const prefix = h >>> 20;
+                left = t.prefixes[prefix];
+                right = t.prefixes[prefix + 1];
+            } else {
+                // First block whose maximum is >= the target. Equal hashes
+                // can straddle two blocks, so never skip an earlier match.
+                const bounds = t.fences!;
+                let lo = 0, hi = bounds.length;
+                while (lo < hi) {
+                    const mid = (lo + hi) >>> 1;
+                    if (bounds[mid] < h) lo = mid + 1;
+                    else hi = mid;
+                }
+                if (lo === bounds.length) return null;
+                checkBlock(t, lo);
+                left = lo * BLOCK;
+                right = Math.min(left + BLOCK, t.count);
+            }
             while (left < right) {
                 const mid = (left + right) >>> 1;
-                if (buf.readUInt32LE(t.index + mid * ENTRY) < h) left = mid + 1;
+                if (entryHash(t.index + mid * width) < h) left = mid + 1;
                 else right = mid;
             }
             expanded = 0;
             for (let i = left; i < t.count; ++i) {
-                const entry = t.index + i * ENTRY;
-                if (buf.readUInt32LE(entry) !== h) break;
+                if (sparse && i % BLOCK === 0) checkBlock(t, i / BLOCK);
+                const entry = t.index + i * width;
+                if (entryHash(entry) !== h) break;
                 const doc = row(t, entry);
+                if (sparse && fingerprint(doc[idField] as ID) !== h) fail("invalid indexed ID");
                 // The 32-bit fingerprint is not authoritative. Handle the
                 // collision run deterministically and compare the typed ID.
                 if (doc[idField] === id) return doc;
@@ -209,19 +318,26 @@ function makePacked(bytes: Buffer) {
         function records() {
             check();
             const entries = new Uint32Array(t.count);
-            for (let i = 0; i < t.count; ++i) entries[i] = t.index + i * ENTRY;
-            entries.sort((a, b) => buf.readUInt32LE(a + 4) - buf.readUInt32LE(b + 4));
+            const offsets = new Uint32Array(t.count);
+            for (let i = 0; i < t.count; ++i) {
+                if (sparse && i % BLOCK === 0) checkBlock(t, i / BLOCK);
+                const entry = t.index + i * width;
+                if (sparse) load(entry, width);
+                entries[i] = i;
+                offsets[i] = buf.readUInt32LE(entry + 4 - base);
+            }
+            entries.sort((a, b) => offsets[a] - offsets[b]);
             const all = new Array<Document>(t.count);
             const seen = new Set<ID>();
             expanded = 0;
             let pos = 0;
             for (let i = 0; i < entries.length; ++i) {
-                const entry = entries[i];
-                if (buf.readUInt32LE(entry + 4) !== pos) fail("gap or overlap in data");
+                const entry = t.index + entries[i] * width;
+                if (offsets[entries[i]] !== pos) fail("gap or overlap in data");
                 const doc = row(t, entry);
-                pos += buf.readUInt32LE(entry + 8);
+                pos = end - t.data;
                 const id = doc[idField] as ID;
-                if (seen.has(id) || fingerprint(id) !== buf.readUInt32LE(entry)) fail("invalid or duplicate ID");
+                if (seen.has(id) || fingerprint(id) !== entryHash(entry)) fail("invalid or duplicate ID");
                 seen.add(id);
                 all[i] = doc;
             }
@@ -248,7 +364,7 @@ function makePacked(bytes: Buffer) {
                 return { collection: name, idField: table.idField, records: table.records() };
             });
         },
-        close() { closed = true; buf = Buffer.alloc(0); anchors.length = 0; tables.clear(); },
+        close() { closed = true; buf = Buffer.alloc(0); anchors.length = 0; tables.clear(); sparse?.close(); },
     };
 }
 
@@ -274,4 +390,18 @@ export async function openPacked(path: string) {
 export function openPackedBytes(data: Uint8Array) {
     if (data.byteLength > LIMIT) throw Error("Expected at most 256 MiB");
     return makePacked(Buffer.from(data));
+}
+
+/**
+ * Local P2 snapshots only: verify the manifest, schema and dictionary at open,
+ * then verify each index/data page on first touch. Always close the handle.
+ */
+export function openPagedSync(path: string) {
+    const pages = openPages(path);
+    try {
+        return { ...makePacked(Buffer.alloc(0), pages), readStats: pages.stats };
+    } catch (err) {
+        pages.close();
+        throw err;
+    }
 }
