@@ -72,6 +72,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextVie
     private var lastSaved = ""
     private var running = false
     private var pending: [String] = []
+    private var recolor: DispatchWorkItem?
     private lazy var starterText = starter()
     private let smoke = CommandLine.arguments.contains("--smoke-ui")
     private let vdon = UTType(filenameExtension: "vdon") ?? .plainText
@@ -265,7 +266,15 @@ final class Studio: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextVie
         status.stringValue = message ?? (dirty ? "Unsaved changes" : "Ready")
     }
     private func updateColors(_ view: NSTextView) { if let storage = view.textStorage { VDONHighlight.apply(to:storage) } }
-    func textDidChange(_ notification: Notification) { updateColors(editor); statusLine() }
+    func textDidChange(_ notification: Notification) {
+        statusLine()
+        recolor?.cancel()
+        let task = DispatchWorkItem { [weak self] in
+            if let self { self.updateColors(self.editor) }
+        }
+        recolor = task
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.07,execute:task)
+    }
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertTab(_:)) { textView.insertText("  ", replacementRange:textView.selectedRange()); return true }
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
@@ -279,6 +288,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextVie
         return false
     }
     private func setSource(_ text:String,url:URL?) {
+        recolor?.cancel()
         editor.string = text
         editor.undoManager?.removeAllActions()
         editor.setSelectedRange(NSRange(location:0,length:0))
