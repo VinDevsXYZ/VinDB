@@ -44,6 +44,8 @@ type journal struct {
 	indexes   map[string]map[string]map[string]struct{}
 	poisoned  bool
 	recovered int64
+	native    bool
+	observe   func(journalEvent) error
 }
 type journalRequest struct {
 	Op       string          `json:"op"`
@@ -71,8 +73,14 @@ func strictJSON(data []byte, v any) error {
 	}
 	return nil
 }
-func journalFrame(event journalEvent) ([]byte, error) {
-	p, e := json.Marshal(event)
+func journalFrame(event journalEvent, native bool) ([]byte, error) {
+	var p []byte
+	var e error
+	if native {
+		p, e = encodeNativeEvent(event)
+	} else {
+		p, e = json.Marshal(event)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -132,11 +140,11 @@ func initJournal(path string, s journalSetup) error {
 	if e := validateSetup(s); e != nil {
 		return e
 	}
-	b, e := journalFrame(journalEvent{Setup: &s})
+	b, e := journalFrame(journalEvent{Setup: &s}, true)
 	if e != nil {
 		return e
 	}
-	return writeNewJournal(path, io.MultiReader(strings.NewReader(journalMagic), bytes.NewReader(b)))
+	return writeNewJournal(path, io.MultiReader(strings.NewReader(nativeJournalMagic), bytes.NewReader(b)))
 }
 func openJournal(path string) (*journal, error) {
 	f, e := os.OpenFile(path, os.O_RDWR, 0)
@@ -166,9 +174,10 @@ func (j *journal) replay(repair bool) error {
 		return e
 	}
 	magic := make([]byte, len(journalMagic))
-	if _, e = j.file.ReadAt(magic, 0); e != nil || string(magic) != journalMagic {
+	if _, e = j.file.ReadAt(magic, 0); e != nil || (string(magic) != journalMagic && string(magic) != nativeJournalMagic) {
 		return fmt.Errorf("invalid journal header")
 	}
+	j.native = string(magic) == nativeJournalMagic
 	offset := int64(len(magic))
 	setup := false
 	for offset < st.Size() {
@@ -200,7 +209,12 @@ func (j *journal) replay(repair bool) error {
 			return fmt.Errorf("invalid journal checksum at byte %d", offset)
 		}
 		var event journalEvent
-		if e = strictJSON(p, &event); e != nil {
+		if j.native {
+			event, e = decodeNativeEvent(p)
+		} else {
+			e = strictJSON(p, &event)
+		}
+		if e != nil {
 			return e
 		}
 		if !setup {
@@ -224,6 +238,11 @@ func (j *journal) replay(repair bool) error {
 				return e
 			}
 			j.apply(keys, event)
+		}
+		if j.observe != nil {
+			if e = j.observe(event); e != nil {
+				return e
+			}
 		}
 		offset += size
 	}
@@ -345,7 +364,7 @@ func (j *journal) transact(expected *uint64, changes []mutation) error {
 		return e
 	}
 	event := journalEvent{Revision: j.revision + 1, Changes: changes}
-	b, e := journalFrame(event)
+	b, e := journalFrame(event, j.native)
 	if e != nil {
 		return e
 	}
@@ -464,7 +483,85 @@ func restoreJournal(source, target string) error {
 	}
 	return writeNewJournal(target, io.NewSectionReader(f, 0, st.Size()))
 }
+func upgradeJournal(source, target string) (*journal, error) {
+	f, e := os.OpenFile(source, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil {
+		return nil, e
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("journal must be a regular file")
+	}
+	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); e != nil {
+		return nil, e
+	}
+	src := &journal{file: f, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
+	e = publishNewFile(target, func(dst *os.File) error {
+		if _, e := dst.WriteString(nativeJournalMagic); e != nil {
+			return e
+		}
+		src.observe = func(event journalEvent) error {
+			frame, e := journalFrame(event, true)
+			if e != nil {
+				return e
+			}
+			_, e = dst.Write(frame)
+			return e
+		}
+		if e := src.replay(false); e != nil {
+			return e
+		}
+		src.observe = nil
+		verified := &journal{file: dst, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
+		if e := verified.replay(false); e != nil {
+			return e
+		}
+		if !verified.native || verified.revision != src.revision || len(verified.rows) != len(src.rows) {
+			return fmt.Errorf("journal upgrade verification mismatch")
+		}
+		for k, old := range src.rows {
+			newer, ok := verified.rows[k]
+			if !ok || len(newer) != len(old) {
+				return fmt.Errorf("journal upgrade record mismatch")
+			}
+			for field, a := range old {
+				b, ok := newer[field]
+				if !ok {
+					return fmt.Errorf("journal upgrade field mismatch")
+				}
+				p, e := nativeValue(nil, a)
+				if e != nil {
+					return e
+				}
+				q, e := nativeValue(nil, b)
+				if e != nil || !bytes.Equal(p, q) {
+					return fmt.Errorf("journal upgrade value mismatch")
+				}
+			}
+		}
+		return nil
+	})
+	if e != nil {
+		return nil, e
+	}
+	return src, nil
+}
+
 func journalCommand(args []string, in io.Reader, out io.Writer) error {
+	if args[0] == "journal-upgrade" {
+		if len(args) != 3 {
+			return fmt.Errorf("expected source and new journal paths")
+		}
+		result, e := upgradeJournal(args[1], args[2])
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"revision": result.revision, "records": len(result.rows)})
+	}
 	if args[0] == "journal-restore" {
 		if len(args) != 3 {
 			return fmt.Errorf("expected backup and new destination paths")

@@ -1,6 +1,6 @@
 # Transactional journal preview
 
-Use the transactional journal when a **single local writer** needs small atomic updates to a pilot collection, with more than exact-ID reads. Use an immutable VDON generation for compact, shareable, rebuildable catalogs. Publish a generation from a selected journal revision with `export()` and `buildVDON()`. The mutable journal is checksummed JSON-framed binary data, not hand-editable VDON; VDON remains the portable text and compact read format.
+Use the transactional journal when a **single local writer** needs small atomic updates to a pilot collection, with more than exact-ID reads. Use an immutable VDON generation for compact, shareable, rebuildable catalogs. Publish a generation from a selected journal revision with `export()` and `buildVDON()`. The new mutable journal (`VINDBJ2`) uses checksummed, native typed VDON binary frames rather than JSON documents; it is not hand-editable. Use `.vdon` for the human-editable form. Existing `VINDBJ1` journals remain readable/writable as legacy. Upgrade a **closed, verified** backup to a new native file with `node src/cli.ts upgrade-journal old.vj new.vj`; it preserves revision history, schema, values and indexes and doesn't replace the original. The TypeScript protocol still accepts and returns JSON-shaped documents; that's not the storage format.
 
 ```ts
 import { createJournal, openJournal, restoreJournal, verifyJournal } from "./src/api.ts";
