@@ -12,6 +12,7 @@ export const MAGIC = "VINDBP2\n";
 const COMPRESSED = "VINDBP3\n";
 const HEADER = 16;
 const DIGEST = 32;
+const DICTIONARY_WINDOW_PAGES = 8;
 export const isPagedMagic = (magic: string) => magic === MAGIC || magic === COMPRESSED;
 
 export function fail(reason: string): never { throw Error("Invalid packed VinDB: " + reason); }
@@ -91,52 +92,87 @@ export function verifyPages(data: Buffer) {
     return { fences, body };
 }
 
-function readAt(fd: number, target: Buffer, position: number, offset = 0) {
+function readAt(fd: number, target: Buffer, position: number, offset = 0, onRead?: (n: number) => void) {
     while (offset < target.length) {
         const n = readSync(fd, target, offset, target.length - offset, position + offset);
+        onRead?.(n);
         if (!n) fail("snapshot truncated during read");
         offset += n;
     }
 }
 
 /** Synchronous for the same local, embedded use case as DatabaseSync. */
-export function openPages(path: string) {
+export function openPages(path: string, dictionaryReadAhead = false) {
     const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
         const st = fstatSync(fd);
         if (!st.isFile() || st.size > LIMIT) fail("expected a regular file up to 256 MiB");
+        let readCalls = 0, bytesRead = 0;
+        const countRead = (n: number) => { readCalls++; bytesRead += n; };
         const header = Buffer.allocUnsafe(HEADER);
-        readAt(fd, header, 0);
+        readAt(fd, header, 0, 0, countRead);
         const info = layout(header, st.size);
         const manifest = Buffer.allocUnsafeSlow(info.manifestBytes);
         header.copy(manifest);
-        readAt(fd, manifest, 0, HEADER);
+        readAt(fd, manifest, 0, HEADER, countRead);
         const { fences, diskRange, verifyPage } = verifyManifest(manifest, info);
         const cache = new Array<Buffer>(info.totalPages);
-        let closed = false, verifiedPages = 0, bytesRead = info.manifestBytes;
+        let closed = false, verifiedPages = 0, inDictionary = false;
+        let speculative: { start: number; bytes: Buffer } | undefined;
+        // Only use read-ahead while walking a known sequential dictionary.
+        // This is raw I/O, not verification or decompression of skipped pages.
+        function readStored(i: number, position: number, length: number) {
+            if (inDictionary && dictionaryReadAhead) {
+                if (!speculative || position < speculative.start ||
+                    position + length > speculative.start + speculative.bytes.length) {
+                    const last = diskRange(Math.min(i + DICTIONARY_WINDOW_PAGES - 1, info.totalPages - 1));
+                    const extent = last.position + last.length - position;
+                    speculative = undefined;
+                    if (extent > length && extent <= DICTIONARY_WINDOW_PAGES * PAGE) {
+                        const candidate = Buffer.allocUnsafeSlow(extent);
+                        try {
+                            readAt(fd, candidate, position, 0, countRead);
+                            speculative = { start: position, bytes: candidate };
+                        } catch {
+                            // A speculative short read past the required page
+                            // must not turn a good required page into a failure.
+                        }
+                    }
+                }
+                if (speculative) {
+                    const offset = position - speculative.start;
+                    return speculative.bytes.subarray(offset, offset + length);
+                }
+            }
+            const stored = Buffer.allocUnsafeSlow(length);
+            readAt(fd, stored, position, 0, countRead);
+            return stored;
+        }
         function page(i: number) {
             if (closed) throw Error("VinDB packed reader closed");
             if (i < 0 || i >= info.totalPages) fail("page out of bounds");
             if (cache[i]) return cache[i];
             const {position,length} = diskRange(i);
-            const stored = Buffer.allocUnsafeSlow(length);
-            readAt(fd, stored, position);
-            const b = verifyPage(i, stored);
+            const b = verifyPage(i, readStored(i, position, length));
             cache[i] = b;
             verifiedPages++;
-            bytesRead += stored.length;
             return b;
         }
         return {
             fences, size: info.bodyBytes, page,
+            dictionaryPhase(active: boolean) {
+                inDictionary = active;
+                if (!active) speculative = undefined;
+            },
             stats() {
                 return { snapshotBytes: st.size, manifestBytes: info.manifestBytes, pageBytes: PAGE,
-                    totalPages: info.totalPages, verifiedPages, bytesRead };
+                    totalPages: info.totalPages, verifiedPages, bytesRead, readCalls };
             },
             close() {
                 if (closed) return;
                 closed = true;
                 cache.length = 0;
+                speculative = undefined;
                 closeSync(fd);
             },
         };

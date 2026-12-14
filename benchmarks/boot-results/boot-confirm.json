@@ -1,0 +1,341 @@
+{
+  "fixtureSha256": "d9739d8865eacfe0110cdc38c1f9a62281d97783d7d0212242fc846175edf80a",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "node": "v24.24.0",
+  "platform": "linux",
+  "method": "Local x64, warm filesystem, same files for each reader; 12 discarded warmups and 72 alternating timed opens. Compare entire first document outside measurement. Data grows with repeated values under new IDs; diversified 500k has deterministic new email/phone values for additional rows. SQLite uses the same JSON contents and an integer primary key, read-only mmap. VinDB stats count successful physical read calls, not OS disk I/O.",
+  "results": [
+    {
+      "rows": 50000,
+      "diverse": false,
+      "modes": {
+        "oldP2": {
+          "openMs": {
+            "n": 72,
+            "p50": 0.7502420000000711,
+            "p95": 2.517178000000058,
+            "p99": 4.821815000000242
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 0.8140379999999823,
+            "p95": 2.7610259999996742,
+            "p99": 5.5811399999997775
+          },
+          "openMetrics": {
+            "snapshotBytes": 4146323,
+            "manifestBytes": 16992,
+            "pageBytes": 8192,
+            "totalPages": 505,
+            "verifiedPages": 41,
+            "bytesRead": 352864
+          },
+          "medianFirstReadCalls": null
+        },
+        "boundedP2": {
+          "openMs": {
+            "n": 72,
+            "p50": 0.6386029999998755,
+            "p95": 3.2359730000002855,
+            "p99": 17.303093999999874
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 0.6797559999999976,
+            "p95": 3.270795000000362,
+            "p99": 17.370816999999988
+          },
+          "openMetrics": {
+            "snapshotBytes": 4146323,
+            "manifestBytes": 16992,
+            "pageBytes": 8192,
+            "totalPages": 505,
+            "verifiedPages": 41,
+            "bytesRead": 352864,
+            "readCalls": 43
+          },
+          "medianFirstReadCalls": 45
+        },
+        "aheadP2": {
+          "openMs": {
+            "n": 72,
+            "p50": 0.5654829999998583,
+            "p95": 0.806988000000274,
+            "p99": 16.332038999999895
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 0.6003149999996822,
+            "p95": 1.3378179999999702,
+            "p99": 16.443868000000293
+          },
+          "openMetrics": {
+            "snapshotBytes": 4146323,
+            "manifestBytes": 16992,
+            "pageBytes": 8192,
+            "totalPages": 505,
+            "verifiedPages": 41,
+            "bytesRead": 352864,
+            "readCalls": 8
+          },
+          "medianFirstReadCalls": 10
+        },
+        "oldP3": {
+          "openMs": {
+            "n": 72,
+            "p50": 1.3361260000001494,
+            "p95": 3.1294209999996383,
+            "p99": 25.484668000000056
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 1.4617149999999128,
+            "p95": 3.262271000000055,
+            "p99": 26.799000999999862
+          },
+          "openMetrics": {
+            "snapshotBytes": 2038384,
+            "manifestBytes": 19012,
+            "pageBytes": 8192,
+            "totalPages": 505,
+            "verifiedPages": 41,
+            "bytesRead": 67052
+          },
+          "medianFirstReadCalls": null
+        },
+        "boundedP3": {
+          "openMs": {
+            "n": 72,
+            "p50": 1.1868509999999333,
+            "p95": 7.98689000000013,
+            "p99": 21.458448999999746
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 1.3231459999997242,
+            "p95": 9.048321999999644,
+            "p99": 21.609947999999804
+          },
+          "openMetrics": {
+            "snapshotBytes": 2038384,
+            "manifestBytes": 19012,
+            "pageBytes": 8192,
+            "totalPages": 505,
+            "verifiedPages": 41,
+            "bytesRead": 67052,
+            "readCalls": 43
+          },
+          "medianFirstReadCalls": 45
+        },
+        "aheadP3": {
+          "openMs": {
+            "n": 72,
+            "p50": 1.1334099999999125,
+            "p95": 6.181966000000102,
+            "p99": 11.724729000000025
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 1.271118000000115,
+            "p95": 6.286393999999746,
+            "p99": 11.874824999999873
+          },
+          "openMetrics": {
+            "snapshotBytes": 2038384,
+            "manifestBytes": 19012,
+            "pageBytes": 8192,
+            "totalPages": 505,
+            "verifiedPages": 41,
+            "bytesRead": 67052,
+            "readCalls": 8
+          },
+          "medianFirstReadCalls": 10
+        },
+        "sqliteMmap": {
+          "openMs": {
+            "n": 72,
+            "p50": 0.1560660000000098,
+            "p95": 0.29378300000007584,
+            "p99": 0.9238430000000335
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 0.22130399999969086,
+            "p95": 0.3954269999999269,
+            "p99": 1.0220509999999194
+          },
+          "openMetrics": null,
+          "medianFirstReadCalls": null
+        }
+      },
+      "p2Bytes": 4146323,
+      "p3Bytes": 2038384
+    },
+    {
+      "rows": 500000,
+      "diverse": false,
+      "modes": {
+        "oldP2": {
+          "openMs": {
+            "n": 72,
+            "p50": 5.279834000000847,
+            "p95": 31.260385999998107,
+            "p99": 38.71836600000097
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 5.375228000000789,
+            "p95": 31.39111299999786,
+            "p99": 38.826358999998774
+          },
+          "openMetrics": {
+            "snapshotBytes": 24779711,
+            "manifestBytes": 104280,
+            "pageBytes": 8192,
+            "totalPages": 3013,
+            "verifiedPages": 327,
+            "bytesRead": 2783064
+          },
+          "medianFirstReadCalls": null
+        },
+        "boundedP2": {
+          "openMs": {
+            "n": 72,
+            "p50": 4.676014000000578,
+            "p95": 21.63503899999705,
+            "p99": 34.87737599999673
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 4.724858000001404,
+            "p95": 21.787859999996726,
+            "p99": 34.96174399999654
+          },
+          "openMetrics": {
+            "snapshotBytes": 24779711,
+            "manifestBytes": 104280,
+            "pageBytes": 8192,
+            "totalPages": 3013,
+            "verifiedPages": 327,
+            "bytesRead": 2783064,
+            "readCalls": 329
+          },
+          "medianFirstReadCalls": 331
+        },
+        "aheadP2": {
+          "openMs": {
+            "n": 72,
+            "p50": 4.209319999998115,
+            "p95": 13.88619800000015,
+            "p99": 82.30937099999937
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 4.292204999997921,
+            "p95": 16.05413799999951,
+            "p99": 85.03373999999894
+          },
+          "openMetrics": {
+            "snapshotBytes": 24779711,
+            "manifestBytes": 104280,
+            "pageBytes": 8192,
+            "totalPages": 3013,
+            "verifiedPages": 327,
+            "bytesRead": 2799448,
+            "readCalls": 44
+          },
+          "medianFirstReadCalls": 46
+        },
+        "oldP3": {
+          "openMs": {
+            "n": 72,
+            "p50": 9.314350000000559,
+            "p95": 39.3896820000009,
+            "p99": 102.6674239999993
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 9.437034999999014,
+            "p95": 39.62084099999993,
+            "p99": 103.11036199999944
+          },
+          "openMetrics": {
+            "snapshotBytes": 13148441,
+            "manifestBytes": 116332,
+            "pageBytes": 8192,
+            "totalPages": 3013,
+            "verifiedPages": 327,
+            "bytesRead": 581806
+          },
+          "medianFirstReadCalls": null
+        },
+        "boundedP3": {
+          "openMs": {
+            "n": 72,
+            "p50": 8.467803999999887,
+            "p95": 42.24918700000126,
+            "p99": 52.63224600000103
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 8.561023999998724,
+            "p95": 42.454507000002195,
+            "p99": 52.75218700000187
+          },
+          "openMetrics": {
+            "snapshotBytes": 13148441,
+            "manifestBytes": 116332,
+            "pageBytes": 8192,
+            "totalPages": 3013,
+            "verifiedPages": 327,
+            "bytesRead": 581806,
+            "readCalls": 329
+          },
+          "medianFirstReadCalls": 331
+        },
+        "aheadP3": {
+          "openMs": {
+            "n": 72,
+            "p50": 8.234591000000364,
+            "p95": 40.583504999998695,
+            "p99": 64.87153000000035
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 8.413272000001598,
+            "p95": 40.754972999999154,
+            "p99": 64.98435099999915
+          },
+          "openMetrics": {
+            "snapshotBytes": 13148441,
+            "manifestBytes": 116332,
+            "pageBytes": 8192,
+            "totalPages": 3013,
+            "verifiedPages": 327,
+            "bytesRead": 595973,
+            "readCalls": 44
+          },
+          "medianFirstReadCalls": 46
+        },
+        "sqliteMmap": {
+          "openMs": {
+            "n": 72,
+            "p50": 0.21266100000138977,
+            "p95": 0.5075860000033572,
+            "p99": 0.8573340000002645
+          },
+          "openAndFirstMs": {
+            "n": 72,
+            "p50": 0.29006699999808916,
+            "p95": 0.6130340000017895,
+            "p99": 1.0827840000019933
+          },
+          "openMetrics": null,
+          "medianFirstReadCalls": null
+        }
+      },
+      "p2Bytes": 24779711,
+      "p3Bytes": 13148441
+    }
+  ]
+}

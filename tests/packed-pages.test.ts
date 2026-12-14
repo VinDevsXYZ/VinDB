@@ -234,3 +234,35 @@ test("P2: a malformed shared value never decodes or affects another row; malform
         assert.throws(() => openPagedSync(file), /truncated dictionary|exceeds limit/);
     }
 }));
+
+test("P2 boot read-ahead coalesces physical reads but never retains unverified payload pages", () => fixture(async (source, file) => {
+    const records = Array.from({length: 6400}, (_,i) => ({
+        id: i, label: "shared-" + (i%3200) + "-" + "z".repeat(46),
+    }));
+    const catalog=[{collection:"Boot",idField:"id",records}];
+    await writeFile(source, await formatVDONCatalog(catalog));
+    await packPagedVDON(source,file);
+    const good = await readFile(file);
+    const normal = openPagedSync(file), pre = openPagedSync(file,{dictionaryReadAhead:true});
+    try {
+        const regular = normal.readStats(), ahead = pre.readStats();
+        assert.equal(ahead.verifiedPages,regular.verifiedPages);
+        assert(ahead.readCalls < regular.readCalls);
+        assert(ahead.bytesRead <= regular.bytesRead + 7*8192);
+        // The dictionary window fetched these bytes speculatively, but the
+        // first full export must use and verify the current physical page.
+        const position = regular.bytesRead + 7;
+        assert(position < ahead.bytesRead && position < good.length);
+        const writer = await open(file,"r+");
+        try { await writer.write(Buffer.from([good[position] ^ 1]),0,1,position); } finally { await writer.close(); }
+        assert.throws(()=>pre.export(),/page .*checksum/);
+        assert.throws(()=>normal.export(),/page .*checksum/);
+    } finally { normal.close();pre.close(); }
+    await writeFile(file, good);
+    const db = openPagedSync(file,{dictionaryReadAhead:true});
+    try {
+        assert.deepEqual(db.collection("Boot").findMany([3201,1,1,"1",6399]),[records[3201],records[1],records[1],null,records[6399]]);
+        assert.deepEqual(db.export(),catalog);
+    } finally { db.close(); }
+}));
+

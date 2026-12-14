@@ -111,8 +111,8 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
     const nTables = u32(128), nDict = u32(MAX_ROWS);
     if (!nTables || nDict > (end - cursor) / 5) fail("dictionary or collection count");
     const anchors = new Array<V | undefined>(nDict);
-    const lengths = new Uint32Array(nDict);
-    let anchorOffsets = sparse && nDict ? new Uint32Array(nDict) : undefined;
+    const lengths = sparse ? undefined : new Uint32Array(nDict);
+    let anchorBoundaries = sparse && nDict ? new Uint32Array(nDict + 1) : undefined;
     // References only appear as complete top-level cells. Decode a fresh
     // object for each use, so JavaScript callers cannot change a shared value.
     let expanded = 0;
@@ -152,7 +152,7 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             case 9: {
                 if (!top) fail("nested dictionary reference");
                 const ref = u32(nDict - 1);
-                expanded += lengths[ref];
+                expanded += anchorBoundaries ? anchorBoundaries[ref + 1] - anchorBoundaries[ref] - 4 : lengths![ref];
                 if (expanded > LIMIT) fail("expansion exceeds limit");
                 const cached = anchors[ref];
                 return copyAnchor(cached === undefined ? readDeferredAnchor(ref) : cached);
@@ -166,15 +166,15 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
         return decoded;
     }
     function readDeferredAnchor(ref: number): V {
-        if (!anchorOffsets) fail("invalid dictionary reference");
+        if (!anchorBoundaries) fail("invalid dictionary reference");
         // Use only the bounded range scanned at open. load verifies the
         // entire value before the decoder can reach it, including both pages
         // when it spans a boundary. Internal references are still forbidden.
         const rowCursor = cursor, rowEnd = end, rowBuffer = buf, rowBase = base;
         try {
-            cursor = anchorOffsets[ref];
-            end = cursor + lengths[ref];
-            load(cursor, lengths[ref]);
+            cursor = anchorBoundaries[ref] + 4;
+            end = anchorBoundaries[ref + 1];
+            load(cursor, end - cursor);
             return anchors[ref] = readAnchor();
         } finally {
             cursor = rowCursor;
@@ -183,14 +183,28 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             base = rowBase;
         }
     }
-    for (let i = 0; i < nDict; ++i) {
-        const n = u32(1024);
-        if (!n || cursor + n > end) fail("truncated dictionary");
-        lengths[i] = n;
-        if (anchorOffsets) {
-            anchorOffsets[i] = cursor;
+    if (anchorBoundaries) {
+        const entries = anchorBoundaries;
+        // Store the boundary, not (start,length) separately. Walk lengths
+        // inline; page lookup is only necessary at a verified-page boundary.
+        sparse!.dictionaryPhase(nDict >= 1024);
+        for (let i = 0; i < nDict; ++i) {
+            if (cursor + 4 > end) fail("truncated uint32");
+            if (cursor < base || cursor + 4 > base + buf.length) load(cursor, 4);
+            const n = buf.readUInt32LE(cursor - base);
+            if (n > 1024) fail("length or count exceeds limit");
+            entries[i] = cursor;
+            cursor += 4;
+            if (!n || cursor + n > end) fail("truncated dictionary");
             cursor += n;
-        } else {
+        }
+        entries[nDict] = cursor;
+        sparse!.dictionaryPhase(false);
+    } else {
+        for (let i = 0; i < nDict; ++i) {
+            const n = u32(1024);
+            if (!n || cursor + n > end) fail("truncated dictionary");
+            lengths![i] = n;
             const originalEnd = end;
             end = cursor + n;
             anchors[i] = readAnchor();
@@ -441,7 +455,7 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             check();
             // Export used to parse each dictionary value at open. Preserve
             // that full semantic check here, including an unused entry.
-            if (anchorOffsets) {
+            if (anchorBoundaries) {
                 for (let i = 0; i < nDict; ++i) if (anchors[i] === undefined) readDeferredAnchor(i);
             }
             return collections.map(name => {
@@ -453,7 +467,7 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             closed = true;
             buf = Buffer.alloc(0);
             anchors.length = 0;
-            anchorOffsets = undefined;
+            anchorBoundaries = undefined;
             for (const t of tables.values()) if (t.blocks) t.blocks.length = 0;
             tables.clear();
             sparse?.close();
@@ -490,8 +504,8 @@ export function openPackedBytes(data: Uint8Array) {
  * addresses and schemas. Verify body pages before use. Materialize shared
  * dictionary values on first use or export. Always close the handle.
  */
-export function openPagedSync(path: string) {
-    const pages = openPages(path);
+export function openPagedSync(path: string, options?: { dictionaryReadAhead?: boolean }) {
+    const pages = openPages(path, options?.dictionaryReadAhead === true);
     try {
         return { ...makePacked(Buffer.alloc(0), pages), readStats: pages.stats };
     } catch (err) {
