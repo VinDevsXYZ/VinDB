@@ -117,3 +117,12 @@ Write footnotes by hand or let VinDB factor out repeats and shared object fields
 ## Recover damaged copies
 
 See [protected files](docs/recovery.md) to recover corrupted or missing bytes from one parity-protected VDON or journal backup. Keep independent backups too.
+
+## Recent standalone work
+
+- [Performance candidate](PERFORMANCE-CANDIDATE.md): VDON parsing and writing, lazy dictionary decoding, opt-in indexed batches, and [queryable P3 compression](docs/paged-compression.md).
+- [Verified startup](VERIFIED-STARTUP.md): dictionary boundary storage and optional verified read-ahead, with paired timings and caveats.
+- [Kubernetes reference benchmark](docs/kubernetes-reference-benchmark.md): standalone text format versus reference-aware JSON, and when indexed projection helps.
+- [VDON Studio for macOS](macos/README.md): native editor and interpreter built from this source.
+
+This repository is the standalone VinDB/VDON toolchain. The VinDevs application and its production data are not included.
