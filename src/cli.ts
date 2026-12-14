@@ -1,0 +1,30 @@
+import {readFile,writeFile,mkdir,rm,readdir} from "node:fs/promises";
+import {join} from "node:path";
+import {formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
+const [command,input,output,collection="Records",idField="id"] = process.argv.slice(2);
+try {
+    if(!input||!output)throw Error("Usage: node src/cli.ts from-json|from-sql|from-text INPUT NEW_GENERATION [COLLECTION] [ID_FIELD], or to-json|to-sql|to-text GENERATION NEW_FILE; from-catalog FILE NEW_ROOT or to-catalog ROOT NEW_FILE");
+    if(command==="from-json"){
+        const records:Document[]=JSON.parse(await readFile(input,"utf8"));
+        if(!Array.isArray(records)||records.some(r=>!r||Array.isArray(r)||typeof r!=="object"))throw Error("Expected a JSON array of objects");
+        await buildVDON(output,{collection,idField,records});
+    }else if(command==="from-sql"){
+        await buildVDON(output,fromSQL(await readFile(input,"utf8"),idField));
+    }else if(command==="from-text"){
+        await buildVDON(output,await parseVDONText(await readFile(input,"utf8")));
+    }else if(command==="from-catalog"){
+        const catalog=await parseVDONCatalog(await readFile(input,"utf8"));
+        await mkdir(output,{mode:0o700});
+        try{
+            for(const collection of catalog) await buildVDON(join(output,collection.collection),collection);
+        }catch(e){await rm(output,{recursive:true,force:true});throw e;}
+    }else if(command==="to-catalog"){
+        const entries=(await readdir(input,{withFileTypes:true})).filter(e=>e.isDirectory()&&/^[A-Za-z_][A-Za-z0-9_]*$/.test(e.name)).map(e=>e.name).sort();
+        const collections=await Promise.all(entries.map(e=>exportVDON(join(input,e))));
+        await writeFile(output,await formatVDONCatalog(collections),{flag:"wx"});
+    }else if(command==="to-json"||command==="to-sql"||command==="to-text"){
+        const data=await exportVDON(input);
+        const text=command==="to-json"?JSON.stringify(data.records,null,2)+"\n":command==="to-sql"?toSQL(data):await formatVDONText(data);
+        await writeFile(output,text,{flag:"wx"});
+    }else throw Error("Unknown conversion command");
+}catch(e){console.error(e instanceof Error?e.message:String(e));process.exitCode=1;}

@@ -12,7 +12,9 @@ Profile(id, locale, role, visible)
 ('103', ^3, ^2, ?)
 ```
 
-The notation is Python-inspired, not Python code. It supports quoted strings, JSON-style backslash escapes plus escaped apostrophes, numbers, lists, dictionaries with quoted keys, and `True`, `False`, `None`. The top-level `?` is missing, distinct from `None`. Legacy Date and BigInt tags remain ordinary objects in v2, not automatically reconstructed language objects.
+The notation is Python-inspired, not Python code. Hand-editable interchange uses an indented Collection(id): block. A top-level footnote can be referenced by any later collection block. Definitions are literal and cannot reference one another. A delta copies the base object's top-level fields and replaces or adds the listed fields without mutating the base. Assigning None is not deletion. The automatic planner considers exact duplicates and single-field variations. Hand-written deltas can override multiple fields. Shared catalogs keep one copy of common values in transit; compiled collections keep separate dictionaries so they can open independently. Export preserves record order, IDs and the distinction between omitted and null fields.
+
+ It supports quoted strings, JSON-style backslash escapes plus escaped apostrophes, numbers, lists, dictionaries with quoted keys, and `True`, `False`, `None`. The top-level `?` is missing, distinct from `None`. Legacy Date and BigInt tags remain ordinary objects in v2, not automatically reconstructed language objects.
 
 Each generation currently contains one UTF-8 data file and a small, checksummed metadata file and a 256-partition offset index. Startup reads just the metadata and dictionary. A first lookup loads one checksummed hash partition and reads one checksummed data row; fetched partitions are kept in memory. This is integrity detection, not authentication. The sidecar is an internal JSON encoding; document storage is VDON. The alpha is single-generation, safe for concurrent immutable readers, with an exclusive build destination. The source application, datasets, infrastructure configuration and Git history are not part of this repo.
 
@@ -25,4 +27,4 @@ Each generation currently contains one UTF-8 data file and a small, checksummed 
 
 ## Baseline measurement
 
-A local macOS arm64 run with 54,888 synthetic documents measured 3.29 ms median and 3.94 ms p99 (30 starts) from TypeScript starting Go to the first ID lookup. With the same inputs the earlier full-index-load prototype measured 65.44 ms median. OS file caches were not flushed. Data and index together were 7.44 MB versus 10.58 MB for compact uncompressed JSON alone. This is not a comparison to MongoDB or production data.
+A local macOS arm64 run with 54,888 synthetic documents measured 2.80 ms median and 3.87 ms p99 (30 starts) from TypeScript starting Go to the first ID lookup. With the same inputs the earlier full-index-load prototype measured 65.44 ms median. OS file caches were not flushed. Data and index together were 7.55 MB versus 10.58 MB for compact uncompressed JSON alone. This is not a comparison to MongoDB or production data.

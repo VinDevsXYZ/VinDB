@@ -192,9 +192,9 @@ func split(row string) ([]string, error) {
 		switch c {
 		case '\'':
 			quoted = true
-		case '[', '{':
+		case '[', '{', '(':
 			depth++
-		case ']', '}':
+		case ']', '}', ')':
 			depth--
 		case ',':
 			if depth == 0 {
@@ -212,12 +212,16 @@ func split(row string) ([]string, error) {
 	a = append(a, strings.TrimSpace(row[start:]))
 	return a, nil
 }
-func stringID(raw json.RawMessage) (string, error) {
-	var id string
-	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &id) != nil || id == "" {
-		return "", fmt.Errorf("expected a non-empty string ID")
+func recordKey(raw json.RawMessage) (string, error) {
+	if len(raw) > 0 && raw[0] == '"' {
+		var id string
+		if json.Unmarshal(raw, &id) == nil && id != "" {
+			return "s:" + id, nil
+		}
+	} else if id, err := strconv.ParseInt(string(raw), 10, 64); err == nil && id >= -9007199254740991 && id <= 9007199254740991 {
+		return "i:" + strconv.FormatInt(id, 10), nil
 	}
-	return id, nil
+	return "", fmt.Errorf("expected a non-empty string or safe integer ID")
 }
 func syncDir(p string) error {
 	f, e := os.Open(p)
@@ -236,7 +240,7 @@ func build(dir string, in Input) error {
 	rows := make([]map[string]string, 0, len(in.Records))
 	ids := map[string]bool{}
 	for _, r := range in.Records {
-		id, e := stringID(r[in.IDField])
+		id, e := recordKey(r[in.IDField])
 		if e != nil {
 			return e
 		}
@@ -264,22 +268,9 @@ func build(dir string, in Input) error {
 		ix.Fields = append(ix.Fields, k)
 	}
 	sort.Strings(ix.Fields)
-	candidates := []string{}
-	for t, n := range count {
-		if n > 1 {
-			candidates = append(candidates, t)
-		}
-	}
-	sort.Strings(candidates)
-	refs := map[string]string{}
-	for _, t := range candidates {
-		tag := "^" + strconv.Itoa(len(ix.Dictionary)+2)
-		if count[t]*(len(t)-len(tag)) <= len(tag)+len(t)+4 {
-			continue
-		}
-		ix.Dictionary = append(ix.Dictionary, t)
-		refs[t] = tag
-	}
+	dict := makeDictionary(count)
+	ix.Dictionary = dict.values
+	refs := dict.render
 	if e := os.Mkdir(dir, 0700); e != nil {
 		return e
 	}
@@ -329,7 +320,7 @@ func build(dir string, in Input) error {
 		if len(line) > maxRow {
 			return fmt.Errorf("row exceeds limit")
 		}
-		id, _ := stringID(in.Records[i][in.IDField])
+		id, _ := recordKey(in.Records[i][in.IDField])
 		bucket := bucketFor(id)
 		if rowsByBucket[bucket] == nil {
 			rowsByBucket[bucket] = map[string]Ref{}
@@ -511,28 +502,29 @@ func (d *DB) get(id string) (Record, error) {
 		if t == "?" {
 			continue
 		}
-		if strings.HasPrefix(t, "^") {
-			n, e := strconv.Atoi(t[1:])
-			if e != nil || n < 2 || n-2 >= len(d.index.Dictionary) {
-				return nil, fmt.Errorf("invalid dictionary reference")
+		v, e := resolveValue(t, func(i int) (string, bool) {
+			if i-2 >= len(d.index.Dictionary) {
+				return "", false
 			}
-			t = d.index.Dictionary[n-2]
-		}
-		v, e := decode(t)
+			return d.index.Dictionary[i-2], true
+		})
 		if e != nil {
 			return nil, e
 		}
 		out[d.index.Fields[n]] = v
 	}
-	rid, e := stringID(out[d.index.IDField])
+	rid, e := recordKey(out[d.index.IDField])
 	if e != nil || rid != id {
 		return nil, fmt.Errorf("record ID mismatch")
 	}
 	return out, nil
 }
 func run(args []string, in io.Reader, out io.Writer) error {
-	if len(args) < 2 {
+	if len(args) < 1 || (len(args) < 2 && args[0] != "encode-text" && args[0] != "decode-text" && args[0] != "encode-catalog" && args[0] != "decode-catalog") {
 		return fmt.Errorf("usage: vindb build|serve|verify GENERATION")
+	}
+	if args[0] == "encode-text" || args[0] == "decode-text" || args[0] == "encode-catalog" || args[0] == "decode-catalog" {
+		return textCommand(args[0], in, out)
 	}
 	if args[0] == "build" {
 		var x Input
@@ -551,6 +543,35 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return e
 	}
 	defer d.close()
+	if args[0] == "export" {
+		type ordered struct {
+			id     string
+			offset int64
+		}
+		keys := []ordered{}
+		for i := 0; i < buckets; i++ {
+			m, e := d.bucket(byte(i))
+			if e != nil {
+				return e
+			}
+			for k, r := range m {
+				keys = append(keys, ordered{k, r.Offset})
+			}
+		}
+		sort.Slice(keys, func(i, j int) bool { return keys[i].offset < keys[j].offset })
+		rows := make([]Record, 0, len(keys))
+		for _, k := range keys {
+			r, e := d.get(k.id)
+			if e != nil {
+				return e
+			}
+			if r == nil {
+				return fmt.Errorf("missing index entry")
+			}
+			rows = append(rows, r)
+		}
+		return json.NewEncoder(out).Encode(Input{Collection: d.index.Collection, IDField: d.index.IDField, Records: rows})
+	}
 	if args[0] == "verify" {
 		for i := 0; i < buckets; i++ {
 			m, e := d.bucket(byte(i))
@@ -578,9 +599,8 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 4096), maxRow)
 	for scanner.Scan() {
-		var id string
 		var row Record
-		e := json.Unmarshal(scanner.Bytes(), &id)
+		id, e := recordKey(json.RawMessage(scanner.Bytes()))
 		if e == nil {
 			row, e = d.get(id)
 		}

@@ -1,6 +1,6 @@
 # VinDB
 
-VinDB is an embedded-oriented document database extracted from the storage engine used by VinDevs. Its focus is a first exact-ID lookup after restart, without deserializing a whole collection.
+**Readable on disk. Fast on the first lookup.** VinDB starts from TypeScript, uses a dependency-free Go engine for VDON, and reads one small index partition and one row for the first lookup by ID. No database service to manage.
 
 **Status: alpha.** The extracted TypeScript engine reads and writes checksummed v1 collections with the original sharding and WAL formats. The Go-backed VDON v2 implementation builds immutable generations, then opens them for exact-ID lookups. VDON v2 does not yet provide incremental writes, transactions, secondary indexes, or live upgrades. Do not point this alpha at a production directory.
 
@@ -32,8 +32,39 @@ try {
 }
 ```
 
-`migrateV1({ input, output, idField })` verifies a v1 collection and writes a new generation; pass `sharded: true` for a directory containing `partition.vindb`. It verifies each record before publishing the generation. Use a quiesced copy; it does not import unflushed WAL records or replace the input. String IDs are required in v2. See [VDON 2](docs/vdon.md) for the format, tradeoffs, and roadmap.
+`migrateV1({ input, output, idField })` verifies a v1 collection and writes a new generation; pass `sharded: true` for a directory containing `partition.vindb`. It verifies each record before publishing the generation. Use a quiesced copy; it does not import unflushed WAL records or replace the input. VDON supports non-empty string and safe-integer IDs and distinguishes them. See [VDON 2](docs/vdon.md) for the format, tradeoffs, and roadmap.
 
 `VinDB` in `./src/legacy.ts` is the v1 query engine with injected model metadata and an explicit storage directory. It preserves its Prisma-style operations without requiring Prisma. Run it with a single writer, never against a live shared store. Call `flushPendingPersists()` before orderly shutdown. The v1 smoke test supplies a schema, creates a record, persists it, reopens it, and migrates its shards.
 
-Run the benchmark with `node tests/bench.ts 54888`. No claim is made about beating MongoDB. The benchmark records process-start-to-first-ID time and total directory bytes, including the offset index; the OS page cache is not purged.
+Run the benchmark with `node tests/bench.ts 54888`. On a Mac with a warm OS file cache, a 54,888-record synthetic run measured 2.80 ms median and 3.87 ms p99 to the first ID lookup, including Go startup. Data plus index used 7.55 MB vs. 10.58 MB of compact uncompressed JSON. This isn't a MongoDB comparison. The benchmark records process-start-to-first-ID time and total directory bytes, including the offset index; the OS page cache is not purged.
+
+## Move data in and out
+
+Convert JSON arrays, one-table SQL dumps, or hand-written VDON:
+
+    node src/cli.ts from-json profiles.json new-generation Profile id
+    node src/cli.ts to-json new-generation profiles-back.json
+    node src/cli.ts to-sql new-generation profiles.sql
+    node src/cli.ts from-sql profiles.sql from-sql-generation
+    node src/cli.ts to-text new-generation profiles.vdon
+    node src/cli.ts from-text profiles.vdon from-text-generation
+
+SQL interchange handles literal CREATE TABLE and INSERT dumps, not arbitrary SQL or SQL queries. VinDB-generated dumps load into SQLite. Reimporting the original dump preserves absent fields, nulls, and nested values. A third-party re-dump may lose these details because SQL systems apply their own type rules and may discard comments.
+
+## Share one value across records or collections
+
+A VDON catalog is one editable file with footnotes shared across collections. Run from-catalog FILE NEW_ROOT or to-catalog ROOT NEW_FILE to exchange it. Each compiled collection opens independently.
+
+    ^2 = {'name': 'Studio canvas', 'price': 100}
+
+    Inventory(id):
+      -
+        id: 101
+        item: ^2
+
+    Storefront(id):
+      -
+        id: 201
+        item: ^2_delta({'price': 80})
+
+Write footnotes by hand or let VinDB factor out repeats and shared object fields when that reduces text size. The delta doesn't edit the anchor or any other row. Use indented text for editing; the engine maintains the indexed generation.
