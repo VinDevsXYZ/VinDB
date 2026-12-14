@@ -1,0 +1,44 @@
+{
+  "fixture": "Same normalized 141-node reference graph",
+  "rows": 141,
+  "snapshotBytes": 251765,
+  "method": "Fresh opens, warm filesystem, alternated order, checks outside time. JSON first uses a single find; JSON closure builds a map before following references. VinDB performs direct reads via existing immutable indexed P2. All return the same detached schema and never fetch references over the network. The memoized adapter retains each raw schema node within that request only; the resolver still expands independent copies.",
+  "modes": {
+    "JSON": {
+      "firstNamedSchema": {
+        "n": 60,
+        "p50Ms": 0.7146680000000742,
+        "p95Ms": 1.0436639999999215
+      },
+      "fullyResolvedDeployment": {
+        "n": 60,
+        "p50Ms": 1.4480940000000828,
+        "p95Ms": 3.1775729999999385
+      }
+    },
+    "VinDB P2": {
+      "firstNamedSchema": {
+        "n": 60,
+        "p50Ms": 0.10018200000001798,
+        "p95Ms": 0.1814640000000054
+      },
+      "fullyResolvedDeployment": {
+        "n": 60,
+        "p50Ms": 3.9055809999999838,
+        "p95Ms": 13.532781999999997
+      }
+    },
+    "VinDB P2 memoized": {
+      "firstNamedSchema": {
+        "n": 60,
+        "p50Ms": 0.09996100000000752,
+        "p95Ms": 0.19795799999997143
+      },
+      "fullyResolvedDeployment": {
+        "n": 60,
+        "p50Ms": 2.206629000000021,
+        "p95Ms": 8.361863999999969
+      }
+    }
+  }
+}
