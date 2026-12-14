@@ -1,0 +1,68 @@
+[
+  {
+    "Name": "manual-catalog",
+    "Rows": 3,
+    "JSONBytes": 613,
+    "VDONBytes": 450,
+    "HandWritten": true,
+    "Formats": {
+      "Go VDON": {
+        "decode": {
+          "P50Ms": 0.029965,
+          "MaxMs": 0.163066,
+          "AllocBytesPerOp": 14810.285714285714
+        },
+        "encode": {
+          "P50Ms": 0.182325,
+          "MaxMs": 0.463419,
+          "AllocBytesPerOp": 84792
+        }
+      },
+      "Go encoding/json": {
+        "decode": {
+          "P50Ms": 0.008513,
+          "MaxMs": 0.061272,
+          "AllocBytesPerOp": 2608
+        },
+        "encode": {
+          "P50Ms": 0.00673,
+          "MaxMs": 0.089615,
+          "AllocBytesPerOp": 2084.5714285714284
+        }
+      }
+    }
+  },
+  {
+    "Name": "original-50k",
+    "Rows": 50000,
+    "JSONBytes": 8283895,
+    "VDONBytes": 7889667,
+    "HandWritten": false,
+    "Formats": {
+      "Go VDON": {
+        "decode": {
+          "P50Ms": 445.113456,
+          "MaxMs": 601.985309,
+          "AllocBytesPerOp": 93109616
+        },
+        "encode": {
+          "P50Ms": 1492.554636,
+          "MaxMs": 1731.901752,
+          "AllocBytesPerOp": 1688690050.2857144
+        }
+      },
+      "Go encoding/json": {
+        "decode": {
+          "P50Ms": 152.289129,
+          "MaxMs": 197.379048,
+          "AllocBytesPerOp": 37143073.14285714
+        },
+        "encode": {
+          "P50Ms": 123.654334,
+          "MaxMs": 141.149527,
+          "AllocBytesPerOp": 39087769.14285714
+        }
+      }
+    }
+  }
+]

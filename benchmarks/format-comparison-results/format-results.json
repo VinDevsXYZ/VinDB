@@ -1,0 +1,330 @@
+{
+  "node": "v24.24.0",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "arch": "x64",
+  "os": "linux",
+  "sourceSha256": "d9739d8865eacfe0110cdc38c1f9a62281d97783d7d0212242fc846175edf80a",
+  "exactCatalogSha256": "35bbd2ec967dee7dc9b776b2db8ed31784d39ea4a9d852cb67f00bb7f75aa9f2",
+  "versions": {
+    "yaml": "2.8.2",
+    "toml": "2.2.5",
+    "messagepack": "3.1.2",
+    "cbor": "1.6.0"
+  },
+  "method": "In-memory full materialization into independent JS document values. VDON elapsed includes starting existing Go CLI, expanding, crossing stdout as JSON and JS materialization. Do not call that parser-only. gzip level 6. Catalog size uses exact user source; catalog encoder timings use current auto-generation. Contacts and policy all use same normalized collection metadata.",
+  "datasets": [
+    {
+      "dataset": "Original catalog (exact hand-written VDON)",
+      "rows": 3,
+      "formats": {
+        "JSON minified": {
+          "bytes": 629,
+          "gzipBytes": 241,
+          "writeMs": {
+            "n": 5,
+            "p50": 0.013,
+            "p95": 0.015
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 0.015,
+            "p95": 0.016
+          }
+        },
+        "JSON pretty": {
+          "bytes": 1329,
+          "gzipBytes": 290,
+          "writeMs": {
+            "n": 5,
+            "p50": 0.009,
+            "p95": 0.019
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 0.009,
+            "p95": 0.012
+          }
+        },
+        "VDON": {
+          "bytes": 450,
+          "gzipBytes": 254,
+          "writeMs": {
+            "n": 5,
+            "p50": 3.673,
+            "p95": 5.597
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 2.57,
+            "p95": 3.658
+          }
+        },
+        "YAML": {
+          "bytes": 858,
+          "gzipBytes": 238,
+          "writeMs": {
+            "n": 5,
+            "p50": 0.648,
+            "p95": 0.923
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 1.469,
+            "p95": 1.685
+          }
+        },
+        "TOML": {
+          "bytes": 1016,
+          "gzipBytes": 258,
+          "writeMs": {
+            "n": 5,
+            "p50": 0.239,
+            "p95": 0.416
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 0.256,
+            "p95": 0.37
+          }
+        },
+        "MessagePack": {
+          "bytes": 470,
+          "gzipBytes": 229,
+          "writeMs": {
+            "n": 5,
+            "p50": 0.062,
+            "p95": 0.076
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 0.124,
+            "p95": 0.151
+          }
+        },
+        "CBOR": {
+          "bytes": 503,
+          "gzipBytes": 228,
+          "writeMs": {
+            "n": 5,
+            "p50": 0.028,
+            "p95": 0.045
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 0.031,
+            "p95": 0.033
+          }
+        }
+      }
+    },
+    {
+      "dataset": "Mock contacts, original 50k",
+      "rows": 50000,
+      "formats": {
+        "JSON minified": {
+          "bytes": 8283911,
+          "gzipBytes": 1430136,
+          "writeMs": {
+            "n": 5,
+            "p50": 32.642,
+            "p95": 37.544
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 33.607,
+            "p95": 45.459
+          }
+        },
+        "JSON pretty": {
+          "bytes": 13383961,
+          "gzipBytes": 1587238,
+          "writeMs": {
+            "n": 5,
+            "p50": 56.586,
+            "p95": 65.152
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 38.95,
+            "p95": 91.542
+          }
+        },
+        "VDON": {
+          "bytes": 7889667,
+          "gzipBytes": 1399030,
+          "writeMs": {
+            "n": 5,
+            "p50": 1880.234,
+            "p95": 1981.83
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 745.475,
+            "p95": 1046.653
+          }
+        },
+        "YAML": {
+          "bytes": 10033908,
+          "gzipBytes": 1517825,
+          "writeMs": {
+            "n": 5,
+            "p50": 1833.07,
+            "p95": 2089.199
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 4982.111,
+            "p95": 5268.419
+          }
+        },
+        "TOML": {
+          "bytes": 10282897,
+          "gzipBytes": 1507377,
+          "writeMs": {
+            "n": 5,
+            "p50": 373.889,
+            "p95": 535.625
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 430.231,
+            "p95": 575.718
+          }
+        },
+        "MessagePack": {
+          "bytes": 6796536,
+          "gzipBytes": 1458588,
+          "writeMs": {
+            "n": 5,
+            "p50": 54.085,
+            "p95": 63.69
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 88.95,
+            "p95": 134.862
+          }
+        },
+        "CBOR": {
+          "bytes": 6942907,
+          "gzipBytes": 1464006,
+          "writeMs": {
+            "n": 5,
+            "p50": 47.567,
+            "p95": 57.226
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 50.714,
+            "p95": 64.537
+          }
+        }
+      }
+    },
+    {
+      "dataset": "Enterprise policies, synthetic 10k",
+      "rows": 10000,
+      "formats": {
+        "JSON minified": {
+          "bytes": 3558964,
+          "gzipBytes": 37958,
+          "writeMs": {
+            "n": 5,
+            "p50": 12.361,
+            "p95": 14.203
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 17.451,
+            "p95": 35.877
+          }
+        },
+        "JSON pretty": {
+          "bytes": 7749014,
+          "gzipBytes": 70079,
+          "writeMs": {
+            "n": 5,
+            "p50": 25.537,
+            "p95": 29.655
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 19.694,
+            "p95": 24.266
+          }
+        },
+        "VDON": {
+          "bytes": 509619,
+          "gzipBytes": 29209,
+          "writeMs": {
+            "n": 5,
+            "p50": 377.125,
+            "p95": 535.716
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 140.279,
+            "p95": 171.694
+          }
+        },
+        "YAML": {
+          "bytes": 5668961,
+          "gzipBytes": 66476,
+          "writeMs": {
+            "n": 5,
+            "p50": 781.017,
+            "p95": 1117.09
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 2427.933,
+            "p95": 3250.867
+          }
+        },
+        "TOML": {
+          "bytes": 5797950,
+          "gzipBytes": 54256,
+          "writeMs": {
+            "n": 5,
+            "p50": 166.866,
+            "p95": 249.78
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 316.434,
+            "p95": 390.405
+          }
+        },
+        "MessagePack": {
+          "bytes": 2669675,
+          "gzipBytes": 40078,
+          "writeMs": {
+            "n": 5,
+            "p50": 20.091,
+            "p95": 22.884
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 23.8,
+            "p95": 48.658
+          }
+        },
+        "CBOR": {
+          "bytes": 2789783,
+          "gzipBytes": 42389,
+          "writeMs": {
+            "n": 5,
+            "p50": 15.522,
+            "p95": 16.22
+          },
+          "readMs": {
+            "n": 5,
+            "p50": 14.688,
+            "p95": 21.155
+          }
+        }
+      }
+    }
+  ],
+  "catalogAutoBytes": 498
+}

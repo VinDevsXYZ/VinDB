@@ -1,0 +1,24 @@
+{
+  "sameData": true,
+  "threeIndependentItems": true,
+  "failedNegativeTestCount": 4,
+  "serializerDeterministicOnExample": true,
+  "collectionKeyedWithoutKeyDeclaration": {
+    "VDON": {
+      "bytes": 450,
+      "gzip": 254
+    },
+    "JSON minified": {
+      "bytes": 533,
+      "gzip": 211
+    },
+    "JSON pretty": {
+      "bytes": 966,
+      "gzip": 252
+    },
+    "YAML anchors with merge enabled": {
+      "bytes": 386,
+      "gzip": 222
+    }
+  }
+}
