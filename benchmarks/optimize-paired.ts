@@ -48,4 +48,3 @@ for (const n of ns.split(",").map(Number)){
  for(const f of [txt,packed,sql])await rm(f);
 }
 }finally{await rm(root,{recursive:true,force:true});}
-

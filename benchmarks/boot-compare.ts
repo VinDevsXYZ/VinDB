@@ -60,4 +60,3 @@ for(const spec of sizes.split(",")){
  for(const path of [text,p2,p3,sf])await rm(path);
 }
 }finally{await rm(root,{recursive:true,force:true});}
-

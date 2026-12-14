@@ -265,4 +265,3 @@ test("P2 boot read-ahead coalesces physical reads but never retains unverified p
         assert.deepEqual(db.export(),catalog);
     } finally { db.close(); }
 }));
-

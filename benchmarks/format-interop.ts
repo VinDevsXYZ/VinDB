@@ -61,4 +61,3 @@ for (const [dataset,obj,manual] of fixture){
  await writeFile(process.env.FORMAT_RESULTS,JSON.stringify(out,null,2)+"\n");
  console.log(JSON.stringify(entry));
 }
-

@@ -63,4 +63,3 @@ for(const [name,fixture] of [["referencePreserved",graph],["materialized",expand
 }
 await writeFile(join(destination,"k8s-format-results.json"),JSON.stringify(output,null,2)+"\n");
 console.log(JSON.stringify(output,null,2));
-
