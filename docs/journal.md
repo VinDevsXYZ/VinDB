@@ -76,11 +76,30 @@ The first range on a field sorts that field's existing in-memory index. The hand
 
 On macOS arm64 with Node 25, a 25-record range on 50,000 synthetic records took 14.21 ms on its first call and 0.054 ms median over 200 more calls (p95 0.074 ms). The clock starts after opening and writing the fixture. It includes the TypeScript-to-Go round trip, not file open, disk I/O, or a concurrent writer. Repeat with `node benchmarks/journal-range.ts 50000` after building the engine.
 
+## Keep primary-key records on disk
+
+If the journal has no secondary indexes, try the opt-in paged format, `VINDBJ4`. The existing writer remains the default. Close the owner and write to a new path:
+
+```sh
+node src/cli.ts page-journal catalog-checkpoint.vj catalog-paged.vj
+bin/vindb journal-verify catalog-paged.vj
+```
+
+Open the new file with `openJournal()`. The reader opens a small directory, seeks to the page containing the ID, checks that page, then decodes the row it needs. Opening the journal does not verify pages it has not read. Run `journal-verify` for a full check. Backup and conversion verify the whole file before publishing a new one.
+
+Puts, deletes and patches still commit in revision-checked batches and wait for sync before acknowledgment. New writes go into an overlay loaded from an 8 MiB append tail. If that tail is full, the next commit is refused before any bytes are written. Close the owner and run `page-journal` again with a fresh destination to fold the tail into the base. To return to the regular checkpoint format, use `compact-journal` on the latest closed file, rather than reopening an older copy that misses new commits.
+
+Secondary-index collections are rejected at conversion. Their existing equality, range and sort behavior is unchanged on J1–J3. The J4 directory, one verified page, and the write tail still require memory. Export and conversion materialize the collection; they are not bounded-memory operations.
+
+### Startup, memory and read tradeoff
+
+On a Mac arm64 with Node 25, both files held the same 50,000 synthetic documents and had no write tail at opening. Over 15 paired runs with a warm OS file cache, median native-process startup plus one verified read fell from 52.72 ms (J3) to 3.04 ms (J4). Median owner RSS just after the first read fell from 53.8 MiB to 5.3 MiB over five measurements. This is resident memory at that point, not peak memory. The J4 file was 3.7% larger.
+
+In a separate 200-operation sequence with 90% reads and 10% synced patches, median reads took 20 µs (J3) and 65 µs (J4). Both formats took roughly 3 ms per patch. J4 avoids loading the full collection at open; J3 still wins on warm random reads in this fixture. Run `node benchmarks/journal-paged.ts 50000` to repeat the comparison.
+
 ## What to build next
 
-Move mutable records and indexes onto disk, then measure reopen time and peak memory as the working set outgrows RAM. Keep the single-writer contract until the new storage path passes crash and restore tests. Test mixed reads and writes: a fast warm range doesn't capture the cost of rebuilding its ordered index after a write.
-
-A server, users, extra drivers, and native date and binary values come later. Compare write throughput only at equivalent acknowledgment and recovery guarantees.
+Bring named secondary indexes to the paged path without changing query order or revision rules. Measure mixed workloads as the tail approaches its cap, and test crash-safe automatic compaction before offering it. A server, users, extra drivers, and native date and binary values come later.
 
 ## Release gates
 
