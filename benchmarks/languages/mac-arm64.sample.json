@@ -1,0 +1,82 @@
+{
+  "host": {
+    "system": "Darwin",
+    "release": "27.3.0",
+    "architecture": "arm64",
+    "python": "3.15.2"
+  },
+  "toolchains": {
+    "C": "Apple clang version 17.0.0 (clang-1700.3.9.908)",
+    "Go": "go version go1.24.4 darwin/arm64",
+    "Bash": "GNU bash, version 3.2.57(1)-release (arm64-apple-darwin26)"
+  },
+  "not_installed": [
+    "Rust"
+  ],
+  "rows": 54888,
+  "native_queries_per_pass": 65536,
+  "bash_queries_per_pass": 2048,
+  "native_rounds": 11,
+  "bash_rounds": 3,
+  "fixture": {
+    "data_sha256": "6dc320293b7aa92fdd511ca40df5a27a6013e2c27b89511092355a625ba864ae",
+    "first": 337701,
+    "checksums": {
+      "65536": 668807539615761,
+      "2048": 647392099380
+    }
+  },
+  "results": {
+    "C": {
+      "startup_to_first_ms": {
+        "min": 4.627,
+        "median": 4.963,
+        "max": 376.298
+      },
+      "binary_ns_per_request": {
+        "min": 33.572,
+        "median": 37.381,
+        "max": 44.312
+      },
+      "hash_ns_per_request": {
+        "min": 3.425,
+        "median": 5.523,
+        "max": 7.908
+      },
+      "ping_us_per_round_trip": {
+        "min": 6.458,
+        "median": 10.833,
+        "max": 27.875
+      }
+    },
+    "Go": {
+      "startup_to_first_ms": {
+        "min": 5.529,
+        "median": 6.577,
+        "max": 326.568
+      },
+      "binary_ns_per_request": {
+        "min": 84.622,
+        "median": 87.271,
+        "max": 91.631
+      },
+      "hash_ns_per_request": {
+        "min": 5.363,
+        "median": 7.496,
+        "max": 8.325
+      },
+      "ping_us_per_round_trip": {
+        "min": 8.167,
+        "median": 10.291,
+        "max": 16.625
+      }
+    },
+    "Bash": {
+      "binary_ns_per_request": {
+        "min": 974002.38,
+        "median": 975581.36,
+        "max": 1006088.786
+      }
+    }
+  }
+}
