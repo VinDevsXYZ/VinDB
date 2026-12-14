@@ -1,6 +1,6 @@
 {
   "name": "@vindevs/vindb",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.2",
   "type": "module",
   "exports": {
     ".": "./src/api.ts",
@@ -13,7 +13,8 @@
   },
   "scripts": {
     "build:engine": "cd engine && go build -trimpath -o ../bin/vindb .",
-    "test": "node --test src/index.test.ts tests/*.test.ts"
+    "test": "node --test src/index.test.ts tests/*.test.ts explorer/test.ts",
+    "explore": "node explorer/server.ts"
   },
   "license": "MIT"
 }

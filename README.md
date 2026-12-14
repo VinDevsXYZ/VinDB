@@ -40,6 +40,14 @@ Run the benchmark with `node tests/bench.ts 54888`. On a Mac with a warm OS file
 
 See the reproducible [SQLite/MongoDB game catalog benchmark and pilot](benchmarks/) for the same-workload read comparison and the separate durable-write benchmark. MongoDB was not measured in the recorded sample.
 
+## Explore data locally
+
+Run `npm run explore` after building the engine. Open the private loopback URL it prints to browse sample collections or load local files. The optional path argument opens a specific snapshot or document file: `npm run explore -- PATH`. [Explorer details](explorer/README.md).
+
+## Protect a backup
+
+Create a [VDR protected copy](docs/recovery.md) of VDON text or a closed journal backup before damage. It stores redundant chunks in the same file; on recovery it verifies the original byte-level hash and writes to a new path. This complements, rather than replaces, independent backups.
+
 ## Move data in and out
 
 Convert JSON arrays, one-table SQL dumps, or hand-written VDON:
