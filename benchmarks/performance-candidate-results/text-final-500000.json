@@ -1,0 +1,32 @@
+{
+  "Version": "final",
+  "Go": "go1.24.11",
+  "FixtureSHA256": "d9739d8865eacfe0110cdc38c1f9a62281d97783d7d0212242fc846175edf80a",
+  "Data": [
+    {
+      "Rows": 500000,
+      "SourceBytes": 69221667,
+      "SHA256": "4d8e969c2a0c0522935105cf62b38aee580732f277f0136a21a62a6fa10326ff",
+      "Decode": {
+        "P50MS": 2233.259788,
+        "MaxMS": 2522.04925,
+        "BytesPerOp": 457991242.6666667
+      },
+      "Encode": {
+        "P50MS": 3131.20976,
+        "MaxMS": 3624.074584,
+        "BytesPerOp": 1456322850.6666667
+      },
+      "JSONDecode": {
+        "P50MS": 1488.680596,
+        "MaxMS": 1824.207449,
+        "BytesPerOp": 372516661.3333333
+      },
+      "JSONEncode": {
+        "P50MS": 1232.413746,
+        "MaxMS": 1311.869577,
+        "BytesPerOp": 373479597.3333333
+      }
+    }
+  ]
+}

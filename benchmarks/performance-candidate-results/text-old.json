@@ -1,0 +1,107 @@
+{
+  "Version": "old",
+  "Go": "go1.24.11",
+  "FixtureSHA256": "d9739d8865eacfe0110cdc38c1f9a62281d97783d7d0212242fc846175edf80a",
+  "Data": [
+    {
+      "Rows": 5000,
+      "SourceBytes": 835320,
+      "SHA256": "f1d43bf84f53d15b5a034d7f8e2106c79c8412a0edd99129fdb25627e60fcb2b",
+      "Decode": {
+        "P50MS": 32.206779,
+        "MaxMS": 45.140341,
+        "BytesPerOp": 8654506.666666666
+      },
+      "Encode": {
+        "P50MS": 36.533556,
+        "MaxMS": 42.157412,
+        "BytesPerOp": 17955853.333333332
+      },
+      "JSONDecode": {
+        "P50MS": 10.554526,
+        "MaxMS": 11.142624,
+        "BytesPerOp": 3652160
+      },
+      "JSONEncode": {
+        "P50MS": 7.307453,
+        "MaxMS": 8.256466,
+        "BytesPerOp": 3539336
+      }
+    },
+    {
+      "Rows": 50000,
+      "SourceBytes": 7889667,
+      "SHA256": "33fea02881f4d6d2b6de5613179bf10cd7077e19a47406486a09bcd18efd4f8e",
+      "Decode": {
+        "P50MS": 327.508198,
+        "MaxMS": 331.575759,
+        "BytesPerOp": 83223053.33333333
+      },
+      "Encode": {
+        "P50MS": 312.931439,
+        "MaxMS": 342.463203,
+        "BytesPerOp": 172241437.33333334
+      },
+      "JSONDecode": {
+        "P50MS": 120.704975,
+        "MaxMS": 122.455308,
+        "BytesPerOp": 37143074.666666664
+      },
+      "JSONEncode": {
+        "P50MS": 93.056228,
+        "MaxMS": 107.748427,
+        "BytesPerOp": 33993248
+      }
+    },
+    {
+      "Rows": 200000,
+      "SourceBytes": 29388279,
+      "SHA256": "7ce6e5ca35101f83e4fd7c6e3ae22d861ab7c952cb9c669ef1702bbbce17ba39",
+      "Decode": {
+        "P50MS": 1609.698246,
+        "MaxMS": 1665.26082,
+        "BytesPerOp": 340948346.6666667
+      },
+      "Encode": {
+        "P50MS": 1613.836765,
+        "MaxMS": 1694.184198,
+        "BytesPerOp": 691797280
+      },
+      "JSONDecode": {
+        "P50MS": 507.484057,
+        "MaxMS": 588.761781,
+        "BytesPerOp": 148991600
+      },
+      "JSONEncode": {
+        "P50MS": 405.635337,
+        "MaxMS": 417.465163,
+        "BytesPerOp": 135970674.66666666
+      }
+    },
+    {
+      "Rows": 500000,
+      "SourceBytes": 69221667,
+      "SHA256": "4d8e969c2a0c0522935105cf62b38aee580732f277f0136a21a62a6fa10326ff",
+      "Decode": {
+        "P50MS": 4276.332029,
+        "MaxMS": 4386.490512,
+        "BytesPerOp": 838473333.3333334
+      },
+      "Encode": {
+        "P50MS": 4399.689129,
+        "MaxMS": 4454.690297,
+        "BytesPerOp": 1680253864
+      },
+      "JSONDecode": {
+        "P50MS": 1362.927592,
+        "MaxMS": 1558.219077,
+        "BytesPerOp": 372516666.6666667
+      },
+      "JSONEncode": {
+        "P50MS": 893.710665,
+        "MaxMS": 1048.568877,
+        "BytesPerOp": 373479360
+      }
+    }
+  ]
+}
