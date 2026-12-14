@@ -112,3 +112,36 @@ test("P2: reject broken headers, truncated files, index pages and re-sealed inva
         await assert.rejects(verifyPacked(file));
     }
 }));
+
+test("P2: cached index blocks preserve exact colliding IDs across a block boundary", () => fixture(async (source, file) => {
+    // These distinct IDs have exactly the same FNV fingerprint.
+    const left = "id89533", right = "id488899", hashAt = 2152951883;
+    const fp = (id:string) => {
+        let h=2166136261;
+        for(const byte of Buffer.from("s:"+id)) h=Math.imul(h^byte,16777619);
+        return h>>>0;
+    };
+    assert.equal(fp(left),hashAt);
+    assert.equal(fp(right),hashAt);
+    const before:string[]=[], after:string[]=[];
+    for(let i=0;before.length<255 || after.length<255;i++){
+        const id=`filler-${i}`, h=fp(id);
+        if(h<hashAt && before.length<255)before.push(id);
+        if(h>hashAt && after.length<255)after.push(id);
+    }
+    const ids=[...before,left,right,...after];
+    const records=ids.map((id,i)=>({id, payload:{name:id, rank:i}}));
+    await writeFile(source,await formatVDONCatalog([{collection:"Items",idField:"id",records}]));
+    await packPagedVDON(source,file);
+    const db=openPagedSync(file), r=db.collection("Items");
+    try{
+        for(let pass=0;pass<3;pass++){
+            assert.deepEqual(r.findMany([right,left,"absent",right]),[records[256],records[255],null,records[256]]);
+            for(const doc of records)assert.deepEqual(r.findUnique(doc.id),doc);
+            const returned=r.findUnique(right)!;
+            (returned.payload as {name:string}).name="changed";
+            assert.deepEqual(r.findUnique(right),records[256]);
+        }
+        assert.deepEqual(db.export()[0].records,records);
+    }finally{db.close();}
+}));

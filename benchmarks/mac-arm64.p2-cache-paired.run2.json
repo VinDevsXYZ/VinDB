@@ -1,0 +1,76 @@
+{
+  "host": "darwin-arm64",
+  "node": "v25.2.1",
+  "sqlite": "3.54.1",
+  "fixture": 54888,
+  "openTrialsPerReader": 480,
+  "warmTrialsPerReader": 19200,
+  "cacheCondition": "OS page cache not flushed; one Node process; opens rotate all orderings; correctness checks outside timing",
+  "sqliteMmapBytes": 268435456,
+  "openAndFirstMs": {
+    "alpha4": {
+      "p50": 0.057,
+      "p95": 0.087,
+      "p99": 0.12
+    },
+    "cacheCandidate": {
+      "p50": 0.055,
+      "p95": 0.088,
+      "p99": 0.134
+    },
+    "sqlite": {
+      "p50": 0.054,
+      "p95": 0.074,
+      "p99": 0.11
+    },
+    "sqliteMmap": {
+      "p50": 0.061,
+      "p95": 0.079,
+      "p99": 0.123
+    }
+  },
+  "warmHitUs": {
+    "alpha4": {
+      "p50": 1.542,
+      "p95": 2.083,
+      "p99": 2.417
+    },
+    "cacheCandidate": {
+      "p50": 1.125,
+      "p95": 1.542,
+      "p99": 1.875
+    },
+    "sqlite": {
+      "p50": 6.541,
+      "p95": 8.708,
+      "p99": 11.916
+    },
+    "sqliteMmap": {
+      "p50": 5.208,
+      "p95": 6.958,
+      "p99": 9.458
+    }
+  },
+  "warmMissUs": {
+    "alpha4": {
+      "p50": 0.958,
+      "p95": 1.292,
+      "p99": 1.625
+    },
+    "cacheCandidate": {
+      "p50": 0.875,
+      "p95": 1.25,
+      "p99": 1.5
+    },
+    "sqlite": {
+      "p50": 4.292,
+      "p95": 5.833,
+      "p99": 8.5
+    },
+    "sqliteMmap": {
+      "p50": 3.709,
+      "p95": 5.084,
+      "p99": 6.875
+    }
+  }
+}

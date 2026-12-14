@@ -15,7 +15,7 @@ type Table = {
     index: number;
     prefixes?: Uint32Array;
     fences?: Uint32Array;
-    checked?: Uint8Array;
+    blocks?: Buffer[];
     data: number;
     bytes: number;
 };
@@ -189,7 +189,7 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
                 fences[j] = boundaries.readUInt32LE(fencePos);
                 if (j && fences[j] < fences[j - 1]) fail("unordered index directory");
             }
-            if (sparse) table.checked = new Uint8Array(blocks);
+            if (sparse) table.blocks = new Array<Buffer>(blocks);
         }
         tables.set(name, table);
         cursor = data + size;
@@ -226,12 +226,14 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
     function validateRange(t: Table, first: number, stop: number) {
         let lastHash = first ? t.fences![first / BLOCK - 1] : -1;
         let lastOffset = -1, prefix = 0;
+        const index = buf, start = t.index - base;
         for (let i = first; i < stop; i++) {
-            const entry = t.index + i * width;
-            const h = entryHash(entry), offset = buf.readUInt32LE(entry + 4 - base);
+            const entry = start + i * width;
+            const h = index.readUInt32LE(entry), offset = index.readUInt32LE(entry + 4);
             if (first && i === first && h === lastHash) {
-                if (entryHash(entry - width) !== h) fail("invalid collision boundary");
-                lastOffset = buf.readUInt32LE(entry - width + 4 - base);
+                const prev = t.index + (first - 1) * width;
+                if (entryHash(prev) !== h) fail("invalid collision boundary");
+                lastOffset = buf.readUInt32LE(prev + 4 - base);
             }
             if (h < lastHash || h === lastHash && offset <= lastOffset || offset >= t.bytes) fail("invalid index");
             if (t.fences && ((i + 1) % BLOCK === 0 || i + 1 === t.count) && t.fences[Math.floor(i / BLOCK)] !== h)
@@ -252,10 +254,20 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             validateRange(t, 0, t.count);
         }
     }
-    function checkBlock(t: Table, block: number) {
-        if (!t.checked || t.checked[block]) return;
-        validateRange(t, block * BLOCK, Math.min(t.count, (block + 1) * BLOCK));
-        t.checked[block] = 1;
+    // Keep a view of each validated block. Only blocks spanning two pages
+    // need a contiguous copy. Binary search can then stay on one buffer.
+    function selectBlock(t: Table, block: number) {
+        const blocks = t.blocks!;
+        const first = block * BLOCK, start = t.index + first * width;
+        if (!blocks[block]) {
+            const stop = Math.min(t.count, first + BLOCK), size = (stop - first) * width;
+            load(start, size);
+            const view = buf.subarray(start - base, start - base + size);
+            validateRange(t, first, stop);
+            blocks[block] = view;
+        }
+        buf = blocks[block];
+        base = start;
     }
     function row(t: Table, entry: number): Document {
         position(t, entry);
@@ -293,25 +305,25 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
                     else hi = mid;
                 }
                 if (lo === bounds.length) return null;
-                checkBlock(t, lo);
+                selectBlock(t, lo);
                 left = lo * BLOCK;
                 right = Math.min(left + BLOCK, t.count);
             }
             while (left < right) {
                 const mid = (left + right) >>> 1;
-                if (entryHash(t.index + mid * width) < h) left = mid + 1;
+                if (buf.readUInt32LE(t.index + mid * width - base) < h) left = mid + 1;
                 else right = mid;
             }
             expanded = 0;
             for (let i = left; i < t.count; ++i) {
-                if (sparse && i % BLOCK === 0) checkBlock(t, i / BLOCK);
+                if (sparse && i % BLOCK === 0) selectBlock(t, i / BLOCK);
                 const entry = t.index + i * width;
                 if (entryHash(entry) !== h) break;
                 const doc = row(t, entry);
-                if (sparse && fingerprint(doc[idField] as ID) !== h) fail("invalid indexed ID");
                 // The 32-bit fingerprint is not authoritative. Handle the
                 // collision run deterministically and compare the typed ID.
                 if (doc[idField] === id) return doc;
+                if (sparse && fingerprint(doc[idField] as ID) !== h) fail("invalid indexed ID");
             }
             return null;
         }
@@ -320,7 +332,7 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             const entries = new Uint32Array(t.count);
             const offsets = new Uint32Array(t.count);
             for (let i = 0; i < t.count; ++i) {
-                if (sparse && i % BLOCK === 0) checkBlock(t, i / BLOCK);
+                if (sparse && i % BLOCK === 0) selectBlock(t, i / BLOCK);
                 const entry = t.index + i * width;
                 if (sparse) load(entry, width);
                 entries[i] = i;
@@ -364,7 +376,14 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
                 return { collection: name, idField: table.idField, records: table.records() };
             });
         },
-        close() { closed = true; buf = Buffer.alloc(0); anchors.length = 0; tables.clear(); sparse?.close(); },
+        close() {
+            closed = true;
+            buf = Buffer.alloc(0);
+            anchors.length = 0;
+            for (const t of tables.values()) if (t.blocks) t.blocks.length = 0;
+            tables.clear();
+            sparse?.close();
+        },
     };
 }
 
