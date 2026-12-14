@@ -90,7 +90,27 @@ func encode(v any) string {
 	}
 	panic("non-JSON value")
 }
+
+// plainQuotedASCII recognizes only the subset whose bytes are unchanged by
+// JSON marshaling and VDON literal conversion. All escapes, Unicode and
+// unusual input go through the full parser.
+func plainQuotedASCII(p string, quote byte) bool {
+	if len(p) < 2 || p[0] != quote || p[len(p)-1] != quote {
+		return false
+	}
+	for i := 1; i < len(p)-1; i++ {
+		b := p[i]
+		if b < 0x20 || b >= 0x7f || b == '"' || b == '\'' || b == '\\' || b == '<' || b == '>' || b == '&' {
+			return false
+		}
+	}
+	return true
+}
+
 func notation(p json.RawMessage) (string, error) {
+	if len(p) >= 2 && p[0] == '"' && plainQuotedASCII(string(p), '"') {
+		return "'" + string(p[1:len(p)-1]) + "'", nil
+	}
 	if !utf8.Valid(p) {
 		return "", fmt.Errorf("invalid UTF-8")
 	}
@@ -105,6 +125,12 @@ func notation(p json.RawMessage) (string, error) {
 
 // lexical conversion is deliberately non-executable: no Python interpreter or eval.
 func decode(s string) (json.RawMessage, error) {
+	if plainQuotedASCII(s, '\'') {
+		b := make([]byte, len(s))
+		b[0], b[len(b)-1] = '"', '"'
+		copy(b[1:len(b)-1], s[1:len(s)-1])
+		return b, nil
+	}
 	var j strings.Builder
 	for i := 0; i < len(s); {
 		c := s[i]
