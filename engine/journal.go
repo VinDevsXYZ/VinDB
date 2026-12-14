@@ -49,6 +49,7 @@ type journal struct {
 	observe   func(journalEvent) error
 	ordered   journalOrderedCache
 	cursorKey []byte
+	paged     *pagedJournalBase
 }
 type journalRequest struct {
 	Op       string          `json:"op"`
@@ -185,7 +186,7 @@ func (j *journal) replay(repair bool) error {
 		return e
 	}
 	magic := make([]byte, len(journalMagic))
-	if _, e = j.file.ReadAt(magic, 0); e != nil || (string(magic) != journalMagic && string(magic) != nativeJournalMagic && string(magic) != checkpointMagic) {
+	if _, e = j.file.ReadAt(magic, 0); e != nil || (string(magic) != journalMagic && string(magic) != nativeJournalMagic && string(magic) != checkpointMagic && string(magic) != pagedJournalMagic) {
 		return fmt.Errorf("invalid journal header")
 	}
 	j.native = string(magic) != journalMagic
@@ -201,6 +202,17 @@ func (j *journal) replay(repair bool) error {
 			return e
 		}
 		offset += checkpointHeaderSize
+	}
+	if string(magic) == pagedJournalMagic {
+		if j.observe != nil {
+			return fmt.Errorf("paged journal is already native; use page-journal or compact-journal")
+		}
+		j.paged, e = openPagedJournalBase(j.file, st.Size())
+		if e != nil {
+			return e
+		}
+		j.setup, j.revision = j.paged.Setup, j.paged.Revision
+		offset, setup = j.paged.tailStart, true
 	}
 	for offset < st.Size() {
 		hdr := make([]byte, 8+sha256.Size)
@@ -221,6 +233,9 @@ func (j *journal) replay(repair bool) error {
 		size := int64(len(hdr)) + int64(n)
 		if remain < size {
 			break
+		}
+		if j.paged != nil && offset-j.paged.tailStart+size > pagedJournalTailLimit {
+			return fmt.Errorf("paged journal tail exceeds the replay limit")
 		}
 		if _, e = j.file.ReadAt(hdr[8:], offset+8); e != nil {
 			return e
@@ -304,6 +319,16 @@ func (j *journal) replay(repair bool) error {
 			return e
 		}
 	}
+	if j.paged != nil {
+		j.paged.tailBytes = offset - j.paged.tailStart
+		if !repair {
+			for i := range j.paged.Pages {
+				if _, e = j.paged.load(j.file, i); e != nil {
+					return e
+				}
+			}
+		}
+	}
 	_, e = j.file.Seek(offset, io.SeekStart)
 	return e
 }
@@ -384,6 +409,8 @@ func (j *journal) apply(keys []string, event journalEvent) {
 		if r := event.Changes[i].Put; r != nil {
 			j.rows[k] = r
 			j.index(k, r, true)
+		} else if j.paged != nil {
+			j.rows[k] = nil // Hide an immutable base row.
 		} else {
 			delete(j.rows, k)
 		}
@@ -416,6 +443,9 @@ func (j *journal) transact(expected *uint64, changes []mutation) error {
 	if e != nil {
 		return e
 	}
+	if j.paged != nil && j.paged.tailBytes+int64(len(b)) > pagedJournalTailLimit {
+		return fmt.Errorf("paged journal tail is full; close and compact into a new file")
+	}
 	if _, e = j.file.Write(b); e != nil {
 		j.poisoned = true
 		return e
@@ -425,19 +455,26 @@ func (j *journal) transact(expected *uint64, changes []mutation) error {
 		return e
 	}
 	j.apply(keys, event)
+	if j.paged != nil {
+		j.paged.tailBytes += int64(len(b))
+	}
 	return nil
 }
-func (j *journal) snapshot() Input {
-	keys := make([]string, 0, len(j.rows))
-	for k := range j.rows {
+func (j *journal) snapshot() (Input, error) {
+	current, e := j.currentRows()
+	if e != nil {
+		return Input{}, e
+	}
+	keys := make([]string, 0, len(current))
+	for k := range current {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	rows := make([]Record, 0, len(keys))
 	for _, k := range keys {
-		rows = append(rows, j.rows[k])
+		rows = append(rows, current[k])
 	}
-	return Input{Collection: j.setup.Collection, IDField: j.setup.IDField, Records: rows}
+	return Input{Collection: j.setup.Collection, IDField: j.setup.IDField, Records: rows}, nil
 }
 func (j *journal) request(q journalRequest) (map[string]any, error) {
 	if j.poisoned {
@@ -450,7 +487,11 @@ func (j *journal) request(q journalRequest) (map[string]any, error) {
 		if e != nil {
 			return nil, e
 		}
-		reply["record"] = j.rows[k]
+		record, e := j.lookup(k)
+		if e != nil {
+			return nil, e
+		}
+		reply["record"] = record
 	case "find":
 		table, ok := j.indexes[q.Field]
 		if !ok {
@@ -494,10 +535,23 @@ func (j *journal) request(q journalRequest) (map[string]any, error) {
 		}
 		reply["revision"] = j.revision
 	case "export":
-		reply["data"] = j.snapshot()
+		snapshot, e := j.snapshot()
+		if e != nil {
+			return nil, e
+		}
+		reply["data"] = snapshot
 	case "backup":
 		if q.Path == "" {
 			return nil, fmt.Errorf("backup path required")
+		}
+		if j.paged != nil {
+			verified := &journal{file: j.file, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
+			if e := verified.replay(false); e != nil {
+				return nil, e
+			}
+			if verified.revision != j.revision {
+				return nil, fmt.Errorf("journal revision changed during backup")
+			}
 		}
 		st, e := j.file.Stat()
 		if e != nil {
@@ -602,11 +656,11 @@ func upgradeJournal(source, target string) (*journal, error) {
 }
 
 func journalCommand(args []string, in io.Reader, out io.Writer) error {
-	if args[0] == "journal-compact" {
+	if args[0] == "journal-compact" || args[0] == "journal-page" {
 		if len(args) != 3 {
 			return fmt.Errorf("expected closed source and new destination paths")
 		}
-		result, e := compactJournal(args[1], args[2])
+		result, e := rewriteClosedJournal(args[1], args[2], args[0] == "journal-page")
 		if e != nil {
 			return e
 		}
@@ -659,7 +713,11 @@ func journalCommand(args []string, in io.Reader, out io.Writer) error {
 		if e = j.replay(false); e != nil {
 			return e
 		}
-		return json.NewEncoder(out).Encode(map[string]any{"revision": j.revision, "records": len(j.rows)})
+		count, e := j.recordCount()
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"revision": j.revision, "records": count})
 	case "journal-serve":
 		j, e := openJournal(path)
 		if e != nil {

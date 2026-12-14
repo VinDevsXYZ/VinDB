@@ -29,8 +29,11 @@ func (j *journal) resolvePatches(changes []mutation) ([]mutation, error) {
 		if err != nil {
 			return nil, err
 		}
-		old, ok := j.rows[key]
-		if !ok {
+		old, err := j.lookup(key)
+		if err != nil {
+			return nil, err
+		}
+		if old == nil {
 			return nil, fmt.Errorf("cannot patch a missing record")
 		}
 		next := make(Record, len(old))

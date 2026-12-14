@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"syscall"
 )
@@ -143,6 +144,10 @@ func writeJournalCheckpoint(dst *os.File, src *journal) error {
 }
 
 func compactJournal(source, target string) (journalCompaction, error) {
+	return rewriteClosedJournal(source, target, false)
+}
+
+func rewriteClosedJournal(source, target string, paged bool) (journalCompaction, error) {
 	var result journalCompaction
 	f, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -163,21 +168,37 @@ func compactJournal(source, target string) (journalCompaction, error) {
 	if err = src.replay(false); err != nil {
 		return result, err
 	}
-	result = journalCompaction{Revision: src.revision, Records: len(src.rows), SourceBytes: st.Size()}
+	if paged && len(src.setup.Indexes) != 0 {
+		return result, fmt.Errorf("paged journals do not support secondary indexes")
+	}
+	current, err := src.currentRows()
+	if err != nil {
+		return result, err
+	}
+	result = journalCompaction{Revision: src.revision, Records: len(current), SourceBytes: st.Size()}
 	err = publishNewFile(target, func(dst *os.File) error {
-		if err := writeJournalCheckpoint(dst, src); err != nil {
+		if paged {
+			err = writePagedJournal(dst, src.setup, src.revision, current)
+		} else {
+			err = writeJournalCheckpoint(dst, &journal{setup: src.setup, revision: src.revision, rows: current})
+		}
+		if err != nil {
 			return err
 		}
 		verified := &journal{file: dst, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
 		if err := verified.replay(false); err != nil {
 			return err
 		}
-		if !verified.native || verified.revision != src.revision || !reflect.DeepEqual(verified.setup, src.setup) ||
-			len(verified.rows) != len(src.rows) || !reflect.DeepEqual(verified.indexes, src.indexes) {
+		actual, err := verified.currentRows()
+		if err != nil {
+			return err
+		}
+		if !verified.native || verified.revision != src.revision || verified.setup.Collection != src.setup.Collection || verified.setup.IDField != src.setup.IDField || !slices.Equal(verified.setup.Indexes, src.setup.Indexes) ||
+			len(actual) != len(current) || !reflect.DeepEqual(verified.indexes, src.indexes) {
 			return fmt.Errorf("compacted journal verification failed")
 		}
-		for k, old := range src.rows {
-			got, ok := verified.rows[k]
+		for k, old := range current {
+			got, ok := actual[k]
 			if !ok || len(got) != len(old) {
 				return fmt.Errorf("compacted record mismatch")
 			}
