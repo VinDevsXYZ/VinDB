@@ -512,6 +512,9 @@ func (d *DB) get(id string) (Record, error) {
 	return out, nil
 }
 func run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) > 0 && args[0] == "run-vdon" {
+		return runVDON(args[1:], in, out)
+	}
 	if len(args) < 1 || (len(args) < 2 && args[0] != "encode-text" && args[0] != "decode-text" && args[0] != "encode-catalog" && args[0] != "decode-catalog") {
 		return fmt.Errorf("usage: vindb build|serve|verify GENERATION")
 	}

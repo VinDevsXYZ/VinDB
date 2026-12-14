@@ -106,6 +106,12 @@ func writeCatalog(out io.Writer, all []Input) error {
 	return w.Flush()
 }
 func readCatalog(in io.Reader) ([]Input, error) {
+	return readCatalogBounded(in, nil)
+}
+
+// Scripts cap expanded fields as well as source bytes: a short reference can
+// materialize a large value. Existing data-only consumers retain their limits.
+func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 	all := []Input{}
 	s := bufio.NewScanner(in)
 	s.Buffer(make([]byte, 4096), maxRow)
@@ -130,6 +136,7 @@ func readCatalog(in io.Reader) ([]Input, error) {
 		row = nil
 		return nil
 	}
+	recordLine := 0
 	for line := 1; s.Scan(); line++ {
 		v := strings.TrimRight(s.Text(), "\r")
 		if !utf8.ValidString(v) || strings.Contains(v, "\t") {
@@ -139,6 +146,9 @@ func readCatalog(in io.Reader) ([]Input, error) {
 			continue
 		}
 		if h := headerPattern.FindStringSubmatch(v); h != nil {
+			if budget != nil && len(all) >= 128 {
+				return nil, fmt.Errorf("line %d: more than 128 collections", line)
+			}
 			if e := finish(); e != nil {
 				return nil, fmt.Errorf("line %d: %w", line, e)
 			}
@@ -171,6 +181,7 @@ func readCatalog(in io.Reader) ([]Input, error) {
 			if e := finish(); e != nil {
 				return nil, fmt.Errorf("line %d: %w", line, e)
 			}
+			recordLine = line
 			row = Record{}
 			continue
 		}
@@ -185,9 +196,23 @@ func readCatalog(in io.Reader) ([]Input, error) {
 		if _, ok := row[k]; ok {
 			return nil, fmt.Errorf("line %d: duplicate field", line)
 		}
-		value, e := resolveValue(f[2], func(n int) (string, bool) { v, ok := notes[n]; return v, ok })
+		value, e := resolveValue(f[2], func(n int) (string, bool) {
+			v, ok := notes[n]
+			// Even a tiny delta result may have expanded a large base.
+			if budget != nil {
+				budget.scanned -= len(v)
+			}
+			return v, ok
+		})
 		if e != nil {
 			return nil, fmt.Errorf("line %d: %w", line, e)
+		}
+		if budget != nil {
+			budget.values--
+			budget.bytes -= len(value) + len(k)
+			if budget.values < 0 || budget.bytes < 0 || budget.scanned < 0 {
+				return nil, fmt.Errorf("line %d: expanded VDON data exceeds script limit", line)
+			}
 		}
 		row[k] = value
 	}
@@ -198,7 +223,7 @@ func readCatalog(in io.Reader) ([]Input, error) {
 		return nil, fmt.Errorf("missing collection header")
 	}
 	if e := finish(); e != nil {
-		return nil, e
+		return nil, fmt.Errorf("line %d: %w", recordLine, e)
 	}
 	return all, nil
 }

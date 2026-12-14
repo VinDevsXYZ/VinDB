@@ -1,0 +1,16 @@
+# Edit the rarity or change the query and run this document again.
+^2 = {'type': 'mesh', 'rarity': 'common'}
+
+Assets(id):
+  -
+    id: 'harbor-crane'
+    name: 'Harbor crane'
+    item: ^2
+  -
+    id: 'steel-crane'
+    name: 'Steel crane'
+    item: ^2_delta({'rarity': 'rare'})
+
+run:
+  count Assets
+  select Assets where item.rarity == 'rare'
