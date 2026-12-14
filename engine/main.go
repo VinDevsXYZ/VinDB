@@ -546,6 +546,9 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return e
 	}
 	defer d.close()
+	if args[0] == "profile-reads" {
+		return d.profileReads(in, out)
+	}
 	if args[0] == "export" {
 		type ordered struct {
 			id     string
@@ -602,15 +605,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 4096), maxRow)
 	for scanner.Scan() {
-		var row Record
-		id, e := recordKey(json.RawMessage(scanner.Bytes()))
-		if e == nil {
-			row, e = d.get(id)
-		}
-		resp := map[string]any{"record": row}
-		if e != nil {
-			resp = map[string]any{"error": e.Error()}
-		}
+		resp := d.scanRead(bytes.TrimSpace(scanner.Bytes()))
 		if e = enc.Encode(resp); e != nil {
 			return e
 		}

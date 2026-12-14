@@ -46,3 +46,18 @@ This fixture used about 30% less storage in VinDB; SQLite was faster at both rea
 ## Durable two-document update benchmark
 
 Run `node benchmarks/durable.ts` after building the engine. This compares the transactional journal (not the read-only VDON generation) with SQLite WAL + FULL sync on 200 acknowledged updates of two documents and one secondary index. It verifies the final state after reopening both stores. [Recorded macOS output](mac-arm64.durable.sample.json): about 2.98 ms vs 3.03 ms median for VinDB and SQLite respectively. That small gap is not evidence of a performance lead. The VinDB log was 33,206 bytes vs 16,384 bytes for SQLite after close. This tiny database does not test compaction, throughput at scale, concurrent writes, or MongoDB durability.
+
+## Why SQLite won single reads
+
+The original benchmark opened a new reader every 40 warm requests. Reproducing its ID sequence and SHA-256 partition function shows **1,109 of 1,200** "warm" requests first touched a partition in that process. A first touch reads, checksums, and decodes the whole JSON partition (about 215 index entries on average). Then VinDB reads and verifies a row, expands its notation, and sends the result through the Node ↔ Go pipe. SQLite's prepared primary-key query runs in the Node process. Smaller files do not eliminate this work.
+
+After `npm run build:engine`, run `node benchmarks/read-path.ts` for a fully warmed long-lived reader with the same 54,888-document fixture and 2,400 exact IDs. [Sample output](mac-arm64.read-path.sample.json), microseconds:
+
+| Read path | Median |
+| --- | ---: |
+| VinDB Go lookup only | 2.50 µs |
+| VinDB TypeScript, one ID | 14.42 µs |
+| VinDB TypeScript, batch of 40 | 237.46 µs per batch, 5.94 µs amortized per row |
+| SQLite TypeScript, one ID | 7.54 µs |
+
+The pure Go figure excludes query serialization and IPC, so it is diagnostic, not a direct contest. A batch favors throughput; an individual caller waits for the full batch. Do not compare amortized batch throughput to single-request latency as a speedup claim across engines. Not a MongoDB comparison.

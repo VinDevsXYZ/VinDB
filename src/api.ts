@@ -45,18 +45,32 @@ export async function openVDON(directory: string, binary?: string) {
         throw e;
     }
     let tail: Promise<unknown> = Promise.resolve();
+    const validID = (id: string | number) =>
+        (typeof id === "string" && id.length > 0) || (typeof id === "number" && Number.isSafeInteger(id));
+    function read(payload: string): Promise<{ record: Document | null; records: (Document | null)[] }> {
+        if (closed) return Promise.reject(new Error("VinDB reader closed"));
+        if (Buffer.byteLength(payload) >= (16 << 20) - 1) return Promise.reject(new Error("VinDB read request too large"));
+        const pending = tail.then(async () => {
+            p.stdin.write(payload + "\n");
+            const result = await next();
+            if (result.error) throw new Error(result.error);
+            return result;
+        });
+        tail = pending.catch(() => {});
+        return pending;
+    }
     return {
-        findUnique(id: string | number): Promise<Document | null> {
-            if (closed) return Promise.reject(new Error("VinDB reader closed"));
-            if (!(typeof id === "string" && id.length || typeof id === "number" && Number.isSafeInteger(id))) return Promise.reject(new TypeError("Expected a string or safe integer ID"));
-            const pending = tail.then(async () => {
-                p.stdin.write(JSON.stringify(id) + "\n");
-                const result = await next();
-                if (result.error) throw new Error(result.error);
-                return result.record;
-            });
-            tail = pending.catch(() => {});
-            return pending;
+        async findUnique(id: string | number): Promise<Document | null> {
+            if (!validID(id)) throw new TypeError("Expected a string or safe integer ID");
+            return (await read(JSON.stringify(id))).record;
+        },
+        async findMany(ids: readonly (string | number)[]): Promise<(Document | null)[]> {
+            if (closed) throw new Error("VinDB reader closed");
+            if (!Array.isArray(ids) || ids.length > 256 || !Array.from(ids).every(validID)) {
+                throw new TypeError("Expected at most 256 string or safe integer IDs");
+            }
+            if (ids.length === 0) return [];
+            return (await read(JSON.stringify({ids}))).records;
         },
         async close() {
             if (closed) return;
