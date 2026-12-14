@@ -25,6 +25,7 @@ var errConflict = errors.New("revision conflict")
 type mutation struct {
 	Put    Record          `json:"put,omitempty"`
 	Delete json.RawMessage `json:"delete,omitempty"`
+	Patch  *journalPatch   `json:"patch,omitempty"`
 }
 type journalEvent struct {
 	Revision uint64        `json:"revision"`
@@ -327,7 +328,7 @@ func (j *journal) validate(ms []mutation) ([]string, error) {
 	keys := make([]string, len(ms))
 	seen := map[string]bool{}
 	for i, m := range ms {
-		if (m.Put == nil) == (m.Delete == nil) {
+		if m.Patch != nil || (m.Put == nil) == (m.Delete == nil) {
 			return nil, fmt.Errorf("each change needs exactly one put or delete")
 		}
 		var v json.RawMessage
@@ -397,6 +398,10 @@ func (j *journal) transact(expected *uint64, changes []mutation) error {
 	}
 	if j.revision >= maxRevision {
 		return fmt.Errorf("maximum revision reached")
+	}
+	changes, e := j.resolvePatches(changes)
+	if e != nil {
+		return e
 	}
 	keys, e := j.validate(changes)
 	if e != nil {

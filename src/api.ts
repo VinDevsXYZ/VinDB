@@ -157,7 +157,8 @@ export const parseVDONCatalog = async (text: string, binary?: string): Promise<B
 export const formatVDONCatalog = async (input: readonly BuildInput[], binary?: string) =>
     nativeOutput(["encode-catalog"],JSON.stringify(input),binary);
 
-export type JournalChange = { put: Document } | { delete: string | number };
+export type JournalPatch = { id: string | number; set?: Document; unset?: readonly string[] };
+export type JournalChange = { put: Document } | { delete: string | number } | { patch: JournalPatch };
 export type JournalSchema = { collection: string; idField: string; indexes?: string[] };
 
 export const createJournal = (path: string, schema: JournalSchema, binary?: string) =>
