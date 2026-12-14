@@ -297,3 +297,12 @@ export const unpackVDON = (source: string, destination: string, binary?: string)
 /** Verify the whole-file digest, schema, index coverage, keys and every cell. */
 export const verifyPacked = async (source: string, binary?: string): Promise<{collections:number; records:number; bytes:number}> =>
     JSON.parse(await nativeOutput(["verify-packed", resolve(source)], undefined, binary));
+
+export type SnapshotRevision = {sha256: string; bytes: number};
+export type RewriteReceipt = SnapshotRevision & {previousSha256: string; backup: string; changed: boolean};
+export const snapshotHash = async (path: string, binary?: string): Promise<SnapshotRevision> =>
+    JSON.parse(await nativeOutput(["snapshot-hash",resolve(path)],undefined,binary));
+export const rewritePacked = async (sourceVDON: string, target: string, expectedSHA256: string, binary?: string): Promise<RewriteReceipt> =>
+    JSON.parse(await nativeOutput(["rewrite",resolve(sourceVDON),resolve(target),expectedSHA256],undefined,binary));
+export const rollbackPacked = async (target: string, expectedSHA256: string, backupSHA256: string, binary?: string): Promise<RewriteReceipt> =>
+    JSON.parse(await nativeOutput(["rollback",resolve(target),expectedSHA256,backupSHA256],undefined,binary));
