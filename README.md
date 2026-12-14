@@ -15,7 +15,7 @@ npm run explore -- catalog.vindb
 node src/cli.ts unpack catalog.vindb catalog-edit.vdon
 ```
 
-[Packed snapshots](docs/packed.md) support typed exact IDs and cross-collection shared values. Unpacking preserves the documents and types, not the original whitespace or anchor numbering. A bare packed file and a protected copy are distinct files. Protect copies before damage with `node src/cli.ts protect catalog.vindb catalog.vdr`.
+[Packed snapshots](docs/packed.md) support typed exact IDs and cross-collection shared values. Unpacking preserves the documents and types, not the original whitespace or anchor numbering. A bare packed file and a protected copy are distinct files. Protect before damage with `node src/cli.ts protect-compact catalog.vindb catalog.vdr` (packing still does not overwrite). See [verified rewrites and rollback](docs/rewrite.md) for replacing an existing snapshot.
 
 ```ts
 import { openPacked } from "./src/api.ts";
@@ -29,7 +29,7 @@ try {
 
 ## VDON Studio for macOS
 
-[Build Studio](macos/README.md) for a native, syntax-highlighted editor and preview pane. The bundled `run-vdon` interpreter runs VDON data queries directly without compiling them to `.vindb`.
+[Build Studio](macos/README.md) for a native, syntax-highlighted editor and preview pane. [Run VDON queries](docs/interpreter.md) with field filters such as `where item.rarity == 'rare' and price <= 25`. The bundled `run-vdon` interpreter runs VDON data queries directly without compiling them to `.vindb`.
 
 ## Legacy generation API
 

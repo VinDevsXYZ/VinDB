@@ -9,3 +9,9 @@ node_modules/
 
 *.vindb
 !examples/*.vdon
+
+# Local snapshot publication lock, staging files and retained previous copies.
+.vindb-rewrite.lock
+.vindb-*.previous
+.vindb-rewrite-stage-*
+.vindb-journal-*
