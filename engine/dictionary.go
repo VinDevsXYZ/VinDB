@@ -143,6 +143,16 @@ func makeDictionary(count map[string]int) dictionary {
 	return d
 }
 func resolveValue(t string, get func(int) (string, bool)) (json.RawMessage, error) {
+	return resolveValueRaw(t, func(n int) (json.RawMessage, error) {
+		base, ok := get(n)
+		if !ok {
+			return nil, fmt.Errorf("undefined footnote ^%d", n)
+		}
+		return decode(base)
+	}, false)
+}
+
+func resolveValueRaw(t string, get func(int) (json.RawMessage, error), cloneLiteral bool) (json.RawMessage, error) {
 	if !strings.HasPrefix(t, "^") {
 		return decode(t)
 	}
@@ -155,15 +165,14 @@ func resolveValue(t string, get func(int) (string, bool)) (json.RawMessage, erro
 	if e != nil || n < 2 {
 		return nil, fmt.Errorf("invalid footnote")
 	}
-	base, ok := get(n)
-	if !ok {
-		return nil, fmt.Errorf("undefined footnote ^%d", n)
-	}
-	v, e := decode(base)
+	v, e := get(n)
 	if e != nil {
 		return nil, e
 	}
 	if i == len(tail) {
+		if cloneLiteral {
+			v = append(json.RawMessage(nil), v...)
+		}
 		return v, nil
 	}
 	change := tail[i:]

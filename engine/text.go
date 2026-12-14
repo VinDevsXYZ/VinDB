@@ -16,14 +16,50 @@ var headerPattern = regexp.MustCompile("^([A-Za-z_][A-Za-z0-9_]*)\\((.*)\\):$")
 var fieldPattern = regexp.MustCompile("^ {4}([A-Za-z_][A-Za-z0-9_]*|'(?:[^'\\\\]|\\\\.)*'): (.+)$")
 var notePattern = regexp.MustCompile("^\\^([2-9]|[1-9][0-9]+) = (.+)$")
 
+func bareField(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && !(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') &&
+			!(i > 0 && c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// The common case does not need regexp captures or a second identifier check.
+// Quoted fields continue through the original grammar, including escape handling.
+func splitTextField(line string) (key, value string, ok bool, err error) {
+	if len(line) < 8 || line[:4] != "    " {
+		return "", "", false, nil
+	}
+	body := line[4:]
+	if body[0] != '\'' {
+		k, v, found := strings.Cut(body, ": ")
+		if found && len(v) > 0 && bareField(k) {
+			return k, v, true, nil
+		}
+		return "", "", false, nil
+	}
+	f := fieldPattern.FindStringSubmatch(line)
+	if f == nil {
+		return "", "", false, nil
+	}
+	k, e := parseField(f[1])
+	return k, f[2], true, e
+}
+
 func fieldText(k string) string {
-	if ident.MatchString(k) {
+	if bareField(k) {
 		return k
 	}
 	return encode(k)
 }
 func parseField(s string) (string, error) {
-	if ident.MatchString(s) {
+	if bareField(s) {
 		return s, nil
 	}
 	p, e := decode(s)
@@ -77,20 +113,21 @@ func writeCatalog(out io.Writer, all []Input) error {
 	if len(dict.values) > 0 {
 		fmt.Fprintln(w)
 	}
+	var keys []string // Reuse sorted-key scratch between records.
 	for i, x := range all {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
 		fmt.Fprintf(w, "%s(%s):\n", x.Collection, fieldText(x.IDField))
 		for _, row := range x.Records {
-			keys := []string{x.IDField}
+			keys = append(keys[:0], x.IDField)
 			for k := range row {
 				if k != x.IDField {
 					keys = append(keys, k)
 				}
 			}
 			sort.Strings(keys[1:])
-			fmt.Fprintln(w, "  -")
+			w.WriteString("  -\n")
 			for _, k := range keys {
 				v, e := notation(row[k])
 				if e != nil {
@@ -99,7 +136,11 @@ func writeCatalog(out io.Writer, all []Input) error {
 				if k != x.IDField && dict.render[v] != "" {
 					v = dict.render[v]
 				}
-				fmt.Fprintf(w, "    %s: %s\n", fieldText(k), v)
+				w.WriteString("    ")
+				w.WriteString(fieldText(k))
+				w.WriteString(": ")
+				w.WriteString(v)
+				w.WriteByte('\n')
 			}
 		}
 	}
@@ -118,7 +159,23 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 	var row Record
 	var x *Input
 	ids := map[string]bool{}
-	notes := map[int]string{}
+	type noteValue struct {
+		raw         json.RawMessage
+		sourceBytes int
+	}
+	notes := map[int]noteValue{}
+	keys := map[string]string{}
+	get := func(n int) (json.RawMessage, error) {
+		found, ok := notes[n]
+		if !ok {
+			return nil, fmt.Errorf("undefined footnote ^%d", n)
+		}
+		// Keep the interpreter's original work bound even when decoding is cached.
+		if budget != nil {
+			budget.scanned -= found.sourceBytes
+		}
+		return found.raw, nil
+	}
 	names := map[string]bool{}
 	finish := func() error {
 		if row == nil {
@@ -142,10 +199,14 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 		if !utf8.ValidString(v) || strings.Contains(v, "\t") {
 			return nil, fmt.Errorf("line %d: expected UTF-8 and spaces", line)
 		}
-		if strings.TrimSpace(v) == "" || strings.HasPrefix(strings.TrimSpace(v), "#") {
+		if trimmed := strings.TrimSpace(v); trimmed == "" || trimmed[0] == '#' {
 			continue
 		}
-		if h := headerPattern.FindStringSubmatch(v); h != nil {
+		var h []string
+		if v[0] != ' ' {
+			h = headerPattern.FindStringSubmatch(v)
+		}
+		if h != nil {
 			if budget != nil && len(all) >= 128 {
 				return nil, fmt.Errorf("line %d: more than 128 collections", line)
 			}
@@ -168,13 +229,14 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 				return nil, fmt.Errorf("line %d: expected footnote or Collection(id):", line)
 			}
 			n, e := strconv.Atoi(note[1])
-			if e != nil || notes[n] != "" {
+			if _, duplicate := notes[n]; e != nil || duplicate {
 				return nil, fmt.Errorf("line %d: invalid or duplicate footnote", line)
 			}
-			if _, e = decode(note[2]); e != nil {
+			raw, e := decode(note[2])
+			if e != nil {
 				return nil, fmt.Errorf("line %d: %w", line, e)
 			}
-			notes[n] = note[2]
+			notes[n] = noteValue{raw, len(note[2])}
 			continue
 		}
 		if v == "  -" {
@@ -185,25 +247,25 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 			row = Record{}
 			continue
 		}
-		f := fieldPattern.FindStringSubmatch(v)
-		if f == nil || row == nil {
+		k, source, ok, e := splitTextField(v)
+		if !ok || row == nil {
 			return nil, fmt.Errorf("line %d: expected record marker or four-space field", line)
 		}
-		k, e := parseField(f[1])
 		if e != nil {
 			return nil, fmt.Errorf("line %d: invalid field", line)
+		}
+		if interned, found := keys[k]; found {
+			k = interned
+		} else {
+			k = strings.Clone(k) // Do not keep an entire large field line alive via its key.
+			if len(keys) < 1024 {
+				keys[k] = k
+			}
 		}
 		if _, ok := row[k]; ok {
 			return nil, fmt.Errorf("line %d: duplicate field", line)
 		}
-		value, e := resolveValue(f[2], func(n int) (string, bool) {
-			v, ok := notes[n]
-			// Even a tiny delta result may have expanded a large base.
-			if budget != nil {
-				budget.scanned -= len(v)
-			}
-			return v, ok
-		})
+		value, e := resolveValueRaw(source, get, true)
 		if e != nil {
 			return nil, fmt.Errorf("line %d: %w", line, e)
 		}
