@@ -12,7 +12,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build:engine": "cd engine && go build -trimpath -o ../bin/vindb .",
+    "build:engine": "cd engine && go build -buildvcs=false -trimpath -o ../bin/vindb .",
     "test": "node --test src/index.test.ts tests/*.test.ts explorer/test.ts",
     "explore": "node explorer/server.ts"
   },
