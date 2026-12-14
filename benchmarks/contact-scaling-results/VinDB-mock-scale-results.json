@@ -1,0 +1,641 @@
+{
+  "fixtureSha256": "d9739d8865eacfe0110cdc38c1f9a62281d97783d7d0212242fc846175edf80a",
+  "originalBytes": 10683843,
+  "originalRows": 50000,
+  "sizes": [
+    5000,
+    50000,
+    200000,
+    500000
+  ],
+  "results": [
+    {
+      "rows": 5000,
+      "originalPayloads": 5000,
+      "bytes": {
+        "json": 823213,
+        "VDON": 835320,
+        "VinDB": 472722,
+        "SQLite": 901120,
+        "PostgreSQL": 1335296,
+        "MongoDB": 393216
+      },
+      "buildMs": {
+        "VinDB": 360.35120700000004,
+        "SQLite": 10.500803000000019,
+        "PostgreSQL": 36.60445500000003,
+        "MongoDB": 96.84418099999994
+      },
+      "checks": {
+        "vinDBFullNativeVerifyMs": 11.338771999999949
+      },
+      "engines": {
+        "VinDB": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 0.6093,
+            "p95": 1.5815,
+            "p99": 4.0041
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 1.993,
+            "p95": 11.607,
+            "p99": 14.181
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 0.641,
+            "p95": 1.091,
+            "p99": 10.917
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 34.753,
+            "p95": 106.821,
+            "p99": 146.952
+          }
+        },
+        "SQLite": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 0.2332,
+            "p95": 0.4288,
+            "p99": 1.1579
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 5.518,
+            "p95": 16.625,
+            "p99": 30.657
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 3.325,
+            "p95": 4.717,
+            "p99": 14.121
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 62.144,
+            "p95": 176.817,
+            "p99": 230.478
+          }
+        },
+        "SQLite mmap": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 0.123,
+            "p95": 0.2974,
+            "p99": 0.3999
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 5.087,
+            "p95": 15.974,
+            "p99": 28.894
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 3.155,
+            "p95": 4.667,
+            "p99": 16.064
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 77.387,
+            "p95": 202.635,
+            "p99": 294.034
+          }
+        },
+        "PostgreSQL": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 5.3665,
+            "p95": 8.1422,
+            "p99": 11.16
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 47.291,
+            "p95": 131.739,
+            "p99": 228.915
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 66.11,
+            "p95": 104.488,
+            "p99": 124.618
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 265.16,
+            "p95": 330.188,
+            "p99": 403.299
+          }
+        },
+        "MongoDB": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 3.46,
+            "p95": 6.3155,
+            "p99": 7.0712
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 279.582,
+            "p95": 381.976,
+            "p99": 616.41
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 261.104,
+            "p95": 340.383,
+            "p99": 417.099
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 533.265,
+            "p95": 728.108,
+            "p99": 801.259
+          }
+        }
+      }
+    },
+    {
+      "rows": 50000,
+      "originalPayloads": 50000,
+      "bytes": {
+        "json": 8283842,
+        "VDON": 7889667,
+        "VinDB": 4146323,
+        "SQLite": 8937472,
+        "PostgreSQL": 12877824,
+        "MongoDB": 3833856
+      },
+      "buildMs": {
+        "VinDB": 3128.38896,
+        "SQLite": 87.0167220000003,
+        "PostgreSQL": 321.832359,
+        "MongoDB": 300.9926029999997
+      },
+      "checks": {
+        "vinDBFullNativeVerifyMs": 111.97240899999997
+      },
+      "engines": {
+        "VinDB": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 2.0331,
+            "p95": 3.9567,
+            "p99": 5.9226
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 2.604,
+            "p95": 4.447,
+            "p99": 13.941
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 0.781,
+            "p95": 1.432,
+            "p99": 4.206
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 49.485,
+            "p95": 118.859,
+            "p99": 161.183
+          }
+        },
+        "SQLite": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 0.2082,
+            "p95": 0.4359,
+            "p99": 0.6817
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 6.63,
+            "p95": 13.41,
+            "p99": 66.14
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 3.295,
+            "p95": 4.527,
+            "p99": 19.93
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 87.933,
+            "p95": 175.124,
+            "p99": 210.388
+          }
+        },
+        "SQLite mmap": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 0.1127,
+            "p95": 0.3197,
+            "p99": 0.8462
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 5.479,
+            "p95": 8.092,
+            "p99": 32.899
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 3.135,
+            "p95": 4.357,
+            "p99": 15.954
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 68.253,
+            "p95": 149.205,
+            "p99": 188.524
+          }
+        },
+        "PostgreSQL": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 4.9154,
+            "p95": 8.0293,
+            "p99": 12.4425
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 43.115,
+            "p95": 139.029,
+            "p99": 268.455
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 32.869,
+            "p95": 84.627,
+            "p99": 149.605
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 298.381,
+            "p95": 503.289,
+            "p99": 888.921
+          }
+        },
+        "MongoDB": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 2.6397,
+            "p95": 3.9269,
+            "p99": 6.4001
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 292.01,
+            "p95": 498.532,
+            "p99": 859.737
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 266.332,
+            "p95": 493.795,
+            "p99": 837.162
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 586.555,
+            "p95": 1226.27,
+            "p99": 1886.176
+          }
+        }
+      }
+    },
+    {
+      "rows": 200000,
+      "originalPayloads": 50000,
+      "bytes": {
+        "json": 33268684,
+        "VDON": 29188280,
+        "VinDB": 11523439,
+        "SQLite": 35840000,
+        "PostgreSQL": 51372032,
+        "MongoDB": 15810560
+      },
+      "buildMs": {
+        "VinDB": 11230.285799,
+        "SQLite": 327.49154799999815,
+        "PostgreSQL": 1340.3677800000005,
+        "MongoDB": 1337.1565220000011
+      },
+      "checks": {
+        "vinDBFullNativeVerifyMs": 408.65775399999984
+      },
+      "engines": {
+        "VinDB": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 16.981,
+            "p95": 19.9175,
+            "p99": 23.791
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 2.914,
+            "p95": 5.929,
+            "p99": 21.392
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 0.891,
+            "p95": 1.873,
+            "p99": 3.705
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 63.716,
+            "p95": 152.86,
+            "p99": 182.105
+          }
+        },
+        "SQLite": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 0.2853,
+            "p95": 0.5593,
+            "p99": 0.6472
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 7.01,
+            "p95": 18.048,
+            "p99": 61.172
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 3.295,
+            "p95": 4.557,
+            "p99": 13.51
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 199.961,
+            "p95": 305.28,
+            "p99": 348.956
+          }
+        },
+        "SQLite mmap": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 0.1365,
+            "p95": 0.3993,
+            "p99": 0.4583
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 5.568,
+            "p95": 15.183,
+            "p99": 36.725
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 3.125,
+            "p95": 4.467,
+            "p99": 13.54
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 67.692,
+            "p95": 196.907,
+            "p99": 298.681
+          }
+        },
+        "PostgreSQL": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 5.2979,
+            "p95": 7.8968,
+            "p99": 11.0216
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 49.545,
+            "p95": 127.903,
+            "p99": 206.571
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 59.88,
+            "p95": 88.373,
+            "p99": 120.432
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 379.472,
+            "p95": 587.246,
+            "p99": 1356.917
+          }
+        },
+        "MongoDB": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 3.0001,
+            "p95": 4.0279,
+            "p99": 5.3904
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 288.335,
+            "p95": 367.975,
+            "p99": 636.15
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 256.617,
+            "p95": 335.916,
+            "p99": 423.048
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 609.97,
+            "p95": 793.137,
+            "p99": 912.277
+          }
+        }
+      }
+    },
+    {
+      "rows": 500000,
+      "originalPayloads": 50000,
+      "bytes": {
+        "json": 83338366,
+        "VDON": 68721668,
+        "VinDB": 24779711,
+        "SQLite": 89747456,
+        "PostgreSQL": 128352256,
+        "MongoDB": 39395328
+      },
+      "buildMs": {
+        "VinDB": 28493.276788,
+        "SQLite": 940.0819150000025,
+        "PostgreSQL": 2963.374404000002,
+        "MongoDB": 3003.1200420000096
+      },
+      "checks": {
+        "vinDBFullNativeVerifyMs": 959.7860139999975
+      },
+      "engines": {
+        "VinDB": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 17.6259,
+            "p95": 22.0527,
+            "p99": 24.2929
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 3.946,
+            "p95": 14.502,
+            "p99": 33.821
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 1.222,
+            "p95": 3.876,
+            "p99": 5.528
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 113.762,
+            "p95": 431.761,
+            "p99": 1595.538
+          }
+        },
+        "SQLite": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 0.2655,
+            "p95": 0.3681,
+            "p99": 0.4336
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 7.06,
+            "p95": 18.247,
+            "p99": 34.492
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 3.335,
+            "p95": 4.507,
+            "p99": 14.582
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 116.345,
+            "p95": 180.242,
+            "p99": 263.647
+          }
+        },
+        "SQLite mmap": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 0.1287,
+            "p95": 0.395,
+            "p99": 0.4779
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 5.969,
+            "p95": 17.527,
+            "p99": 30.356
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 3.175,
+            "p95": 4.647,
+            "p99": 16.084
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 99.941,
+            "p95": 192.42,
+            "p99": 230.828
+          }
+        },
+        "PostgreSQL": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 5.2314,
+            "p95": 8.3405,
+            "p99": 9.729
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 58.678,
+            "p95": 162.655,
+            "p99": 232.781
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 80.071,
+            "p95": 125.98,
+            "p99": 154.673
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 456.94,
+            "p95": 675.639,
+            "p99": 784.363
+          }
+        },
+        "MongoDB": {
+          "openToFirstMs": {
+            "n": 100,
+            "p50": 3.0615,
+            "p95": 4.3727,
+            "p99": 5.5158
+          },
+          "warmHitUs": {
+            "n": 3000,
+            "p50": 296.648,
+            "p95": 470.28,
+            "p99": 702.209
+          },
+          "warmMissUs": {
+            "n": 400,
+            "p50": 277.559,
+            "p95": 325.241,
+            "p99": 377.409
+          },
+          "batch32Us": {
+            "n": 200,
+            "p50": 646.715,
+            "p95": 926.367,
+            "p99": 1251.177
+          }
+        }
+      }
+    }
+  ],
+  "platform": "linux",
+  "arch": "x64",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "os": "6.18.64",
+  "node": "v24.24.0",
+  "method": {
+    "growth": "Original order: prefix up to original size. After original size, cycle original payloads assigning unique numeric IDs only. Repetition can favor compression; not generative diversity.",
+    "timing": "Warm OS cache, already-running loopback services, one persistent connection for warm single and 32-document batches. Fresh opens are new DB handle or network client, not server startup. Assertions outside timings. P2 read-only snapshot vs indexed general-purpose databases. Default storage durability, standalone servers.",
+    "size": "Logical embedded file bytes and allocated server relation/collection including indexes, excluding service logs. Build/import and verification are distinct, not equivalent transaction semantics."
+  },
+  "postgres": "17.6",
+  "mongo": "7.0.14",
+  "pgDriver": "8.16.3",
+  "mongoDriver": "6.20.0",
+  "sqlite": "3.54.1",
+  "sqliteMmapBytes": 268435456
+}
