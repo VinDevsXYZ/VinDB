@@ -521,7 +521,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	switch args[0] {
 	case "pack", "unpack", "verify-packed":
 		return packedCommand(args, out)
-	case "protect", "protect-journal", "recover", "check-protected":
+	case "protect", "protect-journal", "protect-compact", "protect-journal-compact", "recover", "check-protected":
 		return protectionCommand(args, out)
 	}
 	if strings.HasPrefix(args[0], "journal-") {

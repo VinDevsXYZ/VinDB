@@ -16,3 +16,9 @@ Use one known-good text/catalog export, or protect all three compiled files (dat
 - One bad data chunk per stripe is recoverable if its parity survives. The scanner resynchronizes after physical deletions and shifted offsets. Two losses in one stripe, both metadata copies lost, ambiguous frames or a mismatched hash stop recovery, with no partial file published.
 - Reports list reconstructed data IDs in recoveredChunks and lost parity stripe IDs in missingParity (zero-based). A healthy archive has two validManifests. Refresh damaged archives after recovery.
 - Total bytes = 162 + (N + P) × (44 + chunk width). A 1 MiB input uses 1,192,482 bytes (~13.7% extra, including metadata). A 15-byte input uses 280 bytes. Tests recover the exact original for data = data from for ___ = da__ using parity and the stored length and hash, never guessing text.
+
+## Smaller protected backups
+
+Use `node src/cli.ts protect-compact catalog.vindb catalog.vdr` (or `protect-journal-compact` on a closed journal). The command compresses the original before adding the same interleaved parity and falls back to the original VDR format if the **complete** protected archive would not shrink. `check-protected` and `recover` verify the encoded stream and separately verify the length and SHA-256 of the original recovered bytes. Compact archives require the current tool for restoration; legacy VDR files remain readable. This is archival compression, not a compressed live database.
+
+The same 54,888-record fixture used 2,977,130 bytes as a live snapshot, 3,386,682 bytes as an ordinary protected copy, and 873,702 bytes as a compact protected copy on macOS arm64. Re-run `node benchmarks/compact.ts` after building. This run spent about 98 ms building the compact backup versus 20 ms for ordinary protection, and about 36 ms restoring the compact backup. Ratios depend on the data. Keep independent backups; compression is not a substitute for redundancy or verification.

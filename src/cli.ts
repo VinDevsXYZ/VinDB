@@ -1,6 +1,6 @@
 import {readFile,writeFile,mkdir,rm,readdir} from "node:fs/promises";
 import {join} from "node:path";
-import {upgradeJournal,packVDON,unpackVDON,verifyPacked,protectFile,protectJournal,recoverFile,checkProtected,formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
+import {protectCompact,protectJournalCompact,upgradeJournal,packVDON,unpackVDON,verifyPacked,protectFile,protectJournal,recoverFile,checkProtected,formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
 const [command,input,output,collection="Records",idField="id"] = process.argv.slice(2);
 try {
     if(command==="upgrade-journal"){
@@ -15,9 +15,9 @@ try {
     }else if(command==="check-protected"){
         if(!input||process.argv.length!==4)throw Error("Usage: node src/cli.ts check-protected ARCHIVE");
         console.log(JSON.stringify(await checkProtected(input)));
-    }else if(command==="protect"||command==="protect-journal"||command==="recover"){
-        if(!input||!output||process.argv.length!==5)throw Error("Usage: node src/cli.ts protect|protect-journal|recover INPUT NEW_FILE");
-        const action = {protect:protectFile,"protect-journal":protectJournal,recover:recoverFile}[command];
+    }else if(command==="protect"||command==="protect-journal"||command==="protect-compact"||command==="protect-journal-compact"||command==="recover"){
+        if(!input||!output||process.argv.length!==5)throw Error("Usage: node src/cli.ts protect|protect-journal|protect-compact|protect-journal-compact|recover INPUT NEW_FILE");
+        const action = {protect:protectFile,"protect-journal":protectJournal,"protect-compact":protectCompact,"protect-journal-compact":protectJournalCompact,recover:recoverFile}[command];
         console.log(JSON.stringify(await action(input,output)));
     }else if(!input||!output)throw Error("Usage: node src/cli.ts from-json|from-sql|from-text INPUT NEW_GENERATION [COLLECTION] [ID_FIELD], or to-json|to-sql|to-text GENERATION NEW_FILE; from-catalog FILE NEW_ROOT or to-catalog ROOT NEW_FILE");
     else if(command==="from-json"){

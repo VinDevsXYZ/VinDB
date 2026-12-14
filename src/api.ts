@@ -256,6 +256,8 @@ export type ProtectionReport = {
     validManifests: number;
     recoveredChunks: number[];
     missingParity: number[];
+    codec?: "gzip";
+    encodedBytes?: number;
 };
 
 async function protectedFileCommand(
@@ -270,6 +272,11 @@ async function protectedFileCommand(
 /** Protect exact bytes of a quiesced source such as a VDON text export. */
 export const protectFile = (source: string, archive: string, binary?: string) =>
     protectedFileCommand("protect", source, archive, binary);
+/** Compress before parity only when it reduces the complete protected copy. */
+export const protectCompact = (source: string, archive: string, binary?: string) =>
+    protectedFileCommand("protect-compact", source, archive, binary);
+export const protectJournalCompact = (source: string, archive: string, binary?: string) =>
+    protectedFileCommand("protect-journal-compact", source, archive, binary);
 /** Protect a closed journal or a backup. Replay without any tail repair before capture. */
 export const protectJournal = (source: string, archive: string, binary?: string) =>
     protectedFileCommand("protect-journal", source, archive, binary);

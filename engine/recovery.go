@@ -40,17 +40,19 @@ type protection struct {
 	ValidManifests int    `json:"validManifests"`
 	Recovered      []int  `json:"recoveredChunks"`
 	LostParity     []int  `json:"missingParity"`
+	Codec          string `json:"codec,omitempty"`
+	EncodedBytes   int64  `json:"encodedBytes,omitempty"`
 }
 
 func describeProtection(meta []byte) (protection, error) {
 	size := binary.BigEndian.Uint64(meta[9:17])
-	if size > vdrMax || meta[8] > 1 {
+	if size > vdrMax || meta[8] > 3 {
 		return protection{}, fmt.Errorf("invalid VDR1 size or kind")
 	}
 	blocks := (int(size) + vdrBlock - 1) / vdrBlock
 	stripes := (blocks + vdrLanes - 1) / vdrLanes
 	return protection{
-		Kind: []string{"bytes", "journal"}[meta[8]], Bytes: int64(size), SHA256: hex.EncodeToString(meta[17:49]),
+		Kind: []string{"bytes", "journal", "compact-bytes", "compact-journal"}[meta[8]], Bytes: int64(size), SHA256: hex.EncodeToString(meta[17:49]),
 		ChunkBytes: min(vdrBlock, max(1, int(size))), DataChunks: blocks, ParityChunks: stripes,
 		Recovered: []int{}, LostParity: []int{},
 	}, nil
@@ -126,19 +128,21 @@ func xorBytes(dst, src []byte) {
 // Physical order is metadata, all parity, all data, metadata. Adjacent data
 // chunks belong to different stripes whenever there is more than one stripe.
 func writeProtection(src, dst *os.File, size int64, isJournal bool) error {
-	if size > vdrMax {
-		return fmt.Errorf("protected source exceeds 1 GiB")
-	}
 	if isJournal {
 		if err := verifyClosedJournal(src); err != nil {
 			return fmt.Errorf("cannot protect invalid journal: %w", err)
 		}
+		return writeProtectionKind(src, dst, size, 1)
+	}
+	return writeProtectionKind(src, dst, size, 0)
+}
+func writeProtectionKind(src, dst *os.File, size int64, kind byte) error {
+	if size < 0 || size > vdrMax || kind > 3 {
+		return fmt.Errorf("protected source exceeds 1 GiB")
 	}
 	var meta [vdrMeta]byte
 	copy(meta[:], vdrMagic)
-	if isJournal {
-		meta[8] = 1
-	}
+	meta[8] = kind
 	binary.BigEndian.PutUint64(meta[9:17], uint64(size))
 	h := sha256.New()
 	if _, err := io.CopyN(h, io.NewSectionReader(src, 0, size), size); err != nil {
@@ -302,7 +306,7 @@ func verifyClosedJournal(src *os.File) error {
 func protectionCommand(args []string, out io.Writer) error {
 	checking := args[0] == "check-protected"
 	if (checking && len(args) != 2) || (!checking && len(args) != 3) {
-		return fmt.Errorf("usage: vindb protect|protect-journal|recover INPUT NEW_FILE, or vindb check-protected INPUT")
+		return fmt.Errorf("usage: vindb protect|protect-journal|protect-compact|protect-journal-compact|recover INPUT NEW_FILE, or vindb check-protected INPUT")
 	}
 	src, err := os.OpenFile(args[1], os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -321,25 +325,28 @@ func protectionCommand(args []string, out io.Writer) error {
 	}
 	var p protection
 	if checking {
-		p, err = readProtection(src, io.Discard)
+		p, err = restoreProtection(src, nil)
 	} else {
 		err = publishNewFile(args[2], func(dst *os.File) error {
 			if args[0] == "recover" {
-				result, e := readProtection(src, dst)
+				result, e := restoreProtection(src, dst)
 				if e != nil {
 					return e
 				}
 				p = result
-				if p.Kind == "journal" {
-					return verifyClosedJournal(dst)
-				}
 				return nil
 			}
-			if e := writeProtection(src, dst, info.Size(), args[0] == "protect-journal"); e != nil {
+			var e error
+			if args[0] == "protect-compact" || args[0] == "protect-journal-compact" {
+				e = writeCompactProtection(src, dst, info.Size(), args[0] == "protect-journal-compact")
+			} else {
+				e = writeProtection(src, dst, info.Size(), args[0] == "protect-journal")
+			}
+			if e != nil {
 				return e
 			}
 			// Verify staged bytes, including every parity frame, before publication.
-			result, e := readProtection(dst, io.Discard)
+			result, e := restoreProtection(dst, nil)
 			if e != nil {
 				return e
 			}
