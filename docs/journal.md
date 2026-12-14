@@ -1,6 +1,6 @@
 # Transactional journal preview
 
-Use the transactional journal when a **single local writer** needs small atomic updates to a pilot collection, with more than exact-ID reads. Use an immutable VDON generation for compact, shareable, rebuildable catalogs. Publish a generation from a selected journal revision with `export()` and `buildVDON()`. The new mutable journal (`VINDBJ2`) uses checksummed, native typed VDON binary frames rather than JSON documents; it is not hand-editable. Use `.vdon` for the human-editable form. Existing `VINDBJ1` journals remain readable/writable as legacy. Upgrade a **closed, verified** backup to a new native file with `node src/cli.ts upgrade-journal old.vj new.vj`; it preserves revision history, schema, values and indexes and doesn't replace the original. The TypeScript protocol still accepts and returns JSON-shaped documents; that's not the storage format.
+Use the transactional journal when a **single local writer** needs small atomic updates to a pilot collection, with more than exact-ID reads. Use an immutable VDON generation for compact, shareable, rebuildable catalogs. Publish a generation from a selected journal revision with `export()` and `buildVDON()`. New journals (`VINDBJ2`) uses checksummed, native typed VDON binary frames rather than JSON documents; it is not hand-editable. Use `.vdon` for the human-editable form. Existing `VINDBJ1` journals remain readable/writable as legacy. Upgrade a **closed, verified** backup to a new native file with `node src/cli.ts upgrade-journal old.vj new.vj`; it preserves revision history, schema, values and indexes and doesn't replace the original. The TypeScript protocol still accepts and returns JSON-shaped documents; that's not the storage format.
 
 ```ts
 import { createJournal, openJournal, restoreJournal, verifyJournal } from "./src/api.ts";
@@ -28,13 +28,34 @@ await restoreJournal("./catalog.backup.vj", "./catalog-restored.vj");
 - Acknowledgment follows file sync (`F_FULLFSYNC` on Darwin; `fsync` on Linux). Reopening discards only an incomplete final frame, reports discarded bytes, and fails closed on complete checksum failures or invalid frame headers. A single batch cannot replay partly.
 - Secondary indexes support equality for strings, safe integers, booleans and explicit null. Missing fields are not indexed. They are rebuilt on every open. No range scans or aggregation.
 - Backups made through the owner capture one committed revision and never overwrite. Restore verifies a complete backup under a shared lock and atomically installs a fresh file. This is an offline copy and recovery procedure, **not** multi-host replication or automatic failover. Keep independent backups and drill actual restores.
-- This is a RAM-resident, single-collection alpha with an append-only journal; restart work and file size grow with the log. There is no compaction, cross-collection transaction, multi-host automatic failover, or production cutover. Process-kill tests do not certify power-loss behavior across storage devices or storage providers.
+- This alpha keeps one collection and its indexes in RAM. File size and restart time grow as commits accumulate. There are no cross-collection transactions or automatic failover. Process-kill tests do not certify power-loss behavior.
+
+## Compact a closed journal
+
+Keep applications that write to the journal stopped while you compact and switch paths. The command refuses to compact while an owner holds the writer lock and never replaces the source or an existing destination.
+
+```sh
+npm run build:engine
+node src/cli.ts compact-journal catalog.vj catalog-checkpoint.vj
+bin/vindb journal-verify catalog-checkpoint.vj
+```
+
+Open `catalog-checkpoint.vj` with `openJournal()` to resume writing. The new journal preserves the committed revision, current records, and index definitions. It does not carry over old transaction frames. Keep the source or an independent backup if you need that history. After writing to the new file, switching back to the old one would drop those new writes.
+
+The new file uses the `VINDBJ3` header. VinDB checks its ordered checkpoint frames and the checksum that binds them to the starting revision. It then replays only the commits made after that point. An incomplete checkpoint will not open. An incomplete final transaction after a verified checkpoint can still be discarded under the existing recovery rules. Checksums alone cannot detect removal of complete tail frames; keep an independent backup or a separate record of the expected revision.
+
+The compactor verifies the new file before publishing it. If it reports a directory sync error after linking the result, verify the destination and retry with a fresh path if needed. Existing J1 and J2 journals still open normally. Older VinDB builds cannot open J3. Compaction does not run in the background, and the compacted journal still builds indexes in memory on open.
+
+### A repeated-update test
+
+On macOS arm64 with Node 25, 3,000 commits repeatedly updated 128 records. The journal shrank from 1,387,349 bytes to 53,727 bytes. Median open-to-first-read fell from 10.58 ms to 3.02 ms; p95 fell from 10.92 ms to 3.43 ms. Each result comes from 40 paired opens with a warm OS file cache, including the native process startup. Compaction took 22 ms on that run.
+
+Run `node benchmarks/journal-checkpoint.ts 3000` after building the engine. Expect the biggest gains when a small set of records has accumulated a long edit history. Append-only collections can see smaller gains.
 
 ## What to build next
 
-1. **Checkpoint and compact.** Start with a verified checkpoint of one committed revision. Reopen from that checkpoint plus the remaining log. Prove that a failure during publication preserves every acknowledged commit, and measure reopen time after many updates to the same rows.
-2. **Move mutable indexes off the heap.** A checkpoint cuts replay time but still leaves the collection in memory. Measure peak memory as the working set outgrows RAM. Keep the single-writer contract until the new storage path has passed crash and restore tests.
-3. **Add ordered queries and field updates.** Start with typed ranges, explicit sort order and stable cursors on a named index. Add field updates to the same revision-checked commit as full-document puts and deletes. Specify how missing fields and null sort, and reject unsupported queries rather than silently scanning. The VDON interpreter already has range predicates for text files; it does not run them against journal indexes.
+1. **Move mutable indexes off the heap.** A checkpoint cuts replay time but still leaves the collection in memory. Measure peak memory as the working set outgrows RAM. Keep the single-writer contract until the new storage path passes crash and restore tests.
+2. **Add ordered queries and field updates.** Start with typed ranges, explicit sort order and stable cursors on a named index. Add field updates to the same revision-checked commit as full-document puts and deletes. Specify how missing fields and null sort. The VDON interpreter already has range predicates for text files; it does not run them against journal indexes.
 
 A server, users, extra drivers, and native date and binary values come later. Benchmark ordinary file storage, atomic JSON replacement and VinDB separately. Compare write throughput only at equivalent acknowledgment and recovery guarantees.
 
@@ -47,7 +68,7 @@ A server, users, extra drivers, and native date and binary values come later. Be
 | Atomic validation/recovery | Invalid batch makes no changes; six incomplete tail boundaries discard no prior commits; complete corrupt frame fails closed unchanged |
 | Backup and restore | Verified and restored exact historical revision, deletion, documents, and indexes to a different destination |
 | Catalog validity | Synthetic fixture validated through every lookup; no live VinDevs data used |
-| Production primary, power-loss, fleet failover | Not certified; require hardware/fault testing, disk exhaustion, backup monitoring, compaction and bounded startup, single-authority rollout, and failover design/testing |
+| Production primary, power-loss, fleet failover | Not certified; require hardware/fault testing, disk exhaustion, backup monitoring, bounded startup, single-authority rollout, and failover design/testing |
 
 Do not route real messages, payments or accounts to this preview. Next pilot is a rebuildable non-sensitive catalog, with the previous store retained. Do not cut over the source of truth based on the synthetic tests.
 
