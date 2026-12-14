@@ -1,0 +1,106 @@
+{
+  "versions": {
+    "node": "v24.24.0",
+    "platform": "linux",
+    "arch": "x64",
+    "sqlite": "3.54.1",
+    "pgDriver": "8.16.3",
+    "postgres": "17.6",
+    "mongoDriver": "6.20.0",
+    "mongo": "7.0.14"
+  },
+  "fixtureSha256": "d7d5c69368edeeeb6ab2ffda17a386c11aa7709b69a5f159871a4cb38d1dc5c8",
+  "storage": {
+    "logicalFileBytes": {
+      "minifiedJSON": 9492822,
+      "vdonText": 5614398,
+      "immutablePacked": 2977130,
+      "sqlite": 11526144,
+      "immutablePaged": 2824342
+    },
+    "postgresAllocatedRelationBytesIncludingIndexes": 17997824,
+    "mongoAllocatedCollectionBytesIncludingIndexes": 2019328
+  },
+  "workload": {
+    "documents": 54888,
+    "distinctWarmIDs": 2400,
+    "concurrency": 1,
+    "resultsChecked": true,
+    "serverStartupMeasured": false,
+    "osCacheCleared": false,
+    "conditions": "Already running loopback servers vs embedded readers; imported drivers, new connection/open through first decoded document. Times include client, protocol and decoding, not preparation or assertions."
+  },
+  "skipped": [],
+  "engines": {
+    "packed": {
+      "openAndFirstMs": {
+        "n": 30,
+        "p50": 19.165,
+        "p95": 91.397,
+        "p99": 161.797
+      },
+      "warmedLookupUs": {
+        "n": 12000,
+        "p50": 2.594,
+        "p95": 4.579,
+        "p99": 30.888
+      }
+    },
+    "sqlite": {
+      "openAndFirstMs": {
+        "n": 30,
+        "p50": 0.417,
+        "p95": 2.307,
+        "p99": 2.477
+      },
+      "warmedLookupUs": {
+        "n": 12000,
+        "p50": 10.319,
+        "p95": 52.359,
+        "p99": 403.387
+      }
+    },
+    "paged": {
+      "openAndFirstMs": {
+        "n": 30,
+        "p50": 0.765,
+        "p95": 4.609,
+        "p99": 4.697
+      },
+      "warmedLookupUs": {
+        "n": 12000,
+        "p50": 4.138,
+        "p95": 7.815,
+        "p99": 111.078
+      }
+    },
+    "postgres": {
+      "openAndFirstMs": {
+        "n": 30,
+        "p50": 24.738,
+        "p95": 60.878,
+        "p99": 64.58
+      },
+      "warmedLookupUs": {
+        "n": 12000,
+        "p50": 202.71,
+        "p95": 1117.117,
+        "p99": 3069.743
+      }
+    },
+    "mongo": {
+      "openAndFirstMs": {
+        "n": 30,
+        "p50": 19.272,
+        "p95": 52.522,
+        "p99": 64.703
+      },
+      "warmedLookupUs": {
+        "n": 12000,
+        "p50": 839.495,
+        "p95": 4627.144,
+        "p99": 9093.704
+      }
+    }
+  }
+}

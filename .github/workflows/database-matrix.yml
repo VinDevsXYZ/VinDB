@@ -1,0 +1,56 @@
+name: VinDB local database matrix
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: vindb
+          POSTGRES_DB: vindb_bench
+          POSTGRES_PASSWORD: local-matrix-only
+        ports:
+          - "127.0.0.1:35432:5432"
+        options: >-
+          --health-cmd "pg_isready -U vindb -d vindb_bench"
+          --health-interval 5s
+          --health-timeout 4s
+          --health-retries 20
+      mongo:
+        image: mongo:7.0
+        ports:
+          - "127.0.0.1:37017:27017"
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval 5s
+          --health-timeout 4s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run build:engine
+      - name: Measure all adapters, fail if any result is missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$(mktemp -d)"
+          trap 'rm -rf "$deps"' EXIT
+          npm install --prefix "$deps" --ignore-scripts --no-audit --no-fund pg@8.16.3 mongodb@6.20.0
+          NODE_PATH="$deps/node_modules" node benchmarks/matrix.ts --postgres --mongo > matrix-result.json
+          node -e 'const r=require("./matrix-result.json"); if(r.skipped.length) process.exit(1); console.log(JSON.stringify(r,null,2))'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrix-${{ github.sha }}
+          path: matrix-result.json
+          if-no-files-found: error
