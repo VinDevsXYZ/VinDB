@@ -12,10 +12,10 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$ROOT/macos/Info.plist" "$app/Contents/Info.plist"
 cp "$ROOT/examples/catalog.vdon" "$app/Contents/Resources/Starter.vdon"
 printf '\nrun:\n  select Assets where item.rarity == '\''rare'\''\n  count Templates\n' >> "$app/Contents/Resources/Starter.vdon"
-/usr/bin/xcrun swiftc -O "$ROOT/macos/Studio.swift" "$ROOT/macos/VDONHighlight.swift" -o "$app/Contents/MacOS/VDON Studio"
+/usr/bin/xcrun swiftc -target "$(uname -m)-apple-macos13.0" -O "$ROOT/macos/Studio.swift" "$ROOT/macos/VDONHighlight.swift" -o "$app/Contents/MacOS/VDON Studio"
 /usr/bin/xcrun swift "$ROOT/macos/MakeIcon.swift" "$work/VDON.iconset"
 /usr/bin/iconutil -c icns "$work/VDON.iconset" -o "$app/Contents/Resources/VDON.icns"
-(cd "$ROOT/engine" && go build -trimpath -o "$app/Contents/MacOS/vindb" .)
+(cd "$ROOT/engine" && CGO_ENABLED=0 go build -trimpath -o "$app/Contents/MacOS/vindb" .)
 /usr/bin/codesign --force --sign - "$app/Contents/MacOS/vindb"
 /usr/bin/codesign --force --sign - "$app"
 /usr/bin/codesign --verify --deep --strict "$app"
