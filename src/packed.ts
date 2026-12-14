@@ -110,8 +110,9 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
     }
     const nTables = u32(128), nDict = u32(MAX_ROWS);
     if (!nTables || nDict > (end - cursor) / 5) fail("dictionary or collection count");
-    const anchors = new Array<V>(nDict);
+    const anchors = new Array<V | undefined>(nDict);
     const lengths = new Uint32Array(nDict);
+    let anchorOffsets = sparse && nDict ? new Uint32Array(nDict) : undefined;
     // References only appear as complete top-level cells. Decode a fresh
     // object for each use, so JavaScript callers cannot change a shared value.
     let expanded = 0;
@@ -153,21 +154,48 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
                 const ref = u32(nDict - 1);
                 expanded += lengths[ref];
                 if (expanded > LIMIT) fail("expansion exceeds limit");
-                return copyAnchor(anchors[ref]);
+                const cached = anchors[ref];
+                return copyAnchor(cached === undefined ? readDeferredAnchor(ref) : cached);
             }
         }
         return fail("invalid cell type");
+    }
+    function readAnchor(): V {
+        const decoded = value(0, false);
+        if (decoded === undefined || cursor !== end) fail("trailing dictionary bytes");
+        return decoded;
+    }
+    function readDeferredAnchor(ref: number): V {
+        if (!anchorOffsets) fail("invalid dictionary reference");
+        // Use only the bounded range scanned at open. load verifies the
+        // entire value before the decoder can reach it, including both pages
+        // when it spans a boundary. Internal references are still forbidden.
+        const rowCursor = cursor, rowEnd = end, rowBuffer = buf, rowBase = base;
+        try {
+            cursor = anchorOffsets[ref];
+            end = cursor + lengths[ref];
+            load(cursor, lengths[ref]);
+            return anchors[ref] = readAnchor();
+        } finally {
+            cursor = rowCursor;
+            end = rowEnd;
+            buf = rowBuffer;
+            base = rowBase;
+        }
     }
     for (let i = 0; i < nDict; ++i) {
         const n = u32(1024);
         if (!n || cursor + n > end) fail("truncated dictionary");
         lengths[i] = n;
-        const originalEnd = end;
-        end = cursor + n;
-        if (sparse) load(cursor, n);
-        anchors[i] = value(0, false)!;
-        if (cursor !== end) fail("trailing dictionary bytes");
-        end = originalEnd;
+        if (anchorOffsets) {
+            anchorOffsets[i] = cursor;
+            cursor += n;
+        } else {
+            const originalEnd = end;
+            end = cursor + n;
+            anchors[i] = readAnchor();
+            end = originalEnd;
+        }
     }
     let total = 0, fencePos = 0;
     for (let i = 0; i < nTables; ++i) {
@@ -409,6 +437,11 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
         collection,
         export(): BuildInput[] {
             check();
+            // Export used to parse each dictionary value at open. Preserve
+            // that full semantic check here, including an unused entry.
+            if (anchorOffsets) {
+                for (let i = 0; i < nDict; ++i) if (anchors[i] === undefined) readDeferredAnchor(i);
+            }
             return collections.map(name => {
                 const table = collection(name);
                 return { collection: name, idField: table.idField, records: table.records() };
@@ -418,6 +451,7 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             closed = true;
             buf = Buffer.alloc(0);
             anchors.length = 0;
+            anchorOffsets = undefined;
             for (const t of tables.values()) if (t.blocks) t.blocks.length = 0;
             tables.clear();
             sparse?.close();
@@ -450,8 +484,9 @@ export function openPackedBytes(data: Uint8Array) {
 }
 
 /**
- * Local P2 snapshots only: verify the manifest, schema and dictionary at open,
- * then verify each index/data page on first touch. Always close the handle.
+ * Local P2 snapshots only: verify the manifest and scan bounded dictionary
+ * addresses and schemas. Verify body pages before use. Materialize shared
+ * dictionary values on first use or export. Always close the handle.
  */
 export function openPagedSync(path: string) {
     const pages = openPages(path);

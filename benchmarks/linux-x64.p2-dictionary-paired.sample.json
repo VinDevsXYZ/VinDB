@@ -1,0 +1,57 @@
+{
+  "host": "linux-x64",
+  "processor": "AMD EPYC 9V74 80-Core Processor",
+  "node": "v24.24.0",
+  "workload": {
+    "records": 50000,
+    "fixtureSha256": "d9739d8865eacfe0110cdc38c1f9a62281d97783d7d0212242fc846175edf80a",
+    "snapshotSha256": "f49d5c957dd8b12a254bb06d123a2ba82525ac4ae7760657e236fedc8fbcf15a",
+    "snapshotBytes": 4146324,
+    "anchorCount": 10282,
+    "encodedDictionaryBytes": 335692,
+    "bytesReadAtOpen": {
+      "baseline": 352864,
+      "lazy": 352864
+    },
+    "openTrialsPerPath": 600,
+    "warmLookupsPerPath": 24000,
+    "checkedEveryID": true,
+    "conditions": "Same snapshot path, same Node process, pairs alternate order, OS page cache not purged. Both readers check the manifest and all touched pages; one materializes the full shared dictionary at open, the other bounds-checks offsets at open, decodes each shared value on its first use. Close and assertions excluded from timings."
+  },
+  "openMs": {
+    "baseline": {
+      "p50": 1.8064,
+      "p95": 2.7277,
+      "p99": 3.5573
+    },
+    "lazy": {
+      "p50": 0.5277,
+      "p95": 1.2872,
+      "p99": 2.1678
+    }
+  },
+  "openAndFirstMs": {
+    "baseline": {
+      "p50": 1.8406,
+      "p95": 2.7883,
+      "p99": 3.598
+    },
+    "lazy": {
+      "p50": 0.5632,
+      "p95": 1.3642,
+      "p99": 2.57
+    }
+  },
+  "warmLookupUs": {
+    "baseline": {
+      "p50": 1.272,
+      "p95": 2.273,
+      "p99": 3.185
+    },
+    "lazy": {
+      "p50": 1.282,
+      "p95": 2.083,
+      "p99": 3.085
+    }
+  }
+}

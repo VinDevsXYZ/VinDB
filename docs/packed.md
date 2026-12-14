@@ -70,7 +70,7 @@ try {
 }
 ```
 
-**Verification timing is a choice.** The default eager readers checksum all bytes and validate the dictionary and every index entry before returning. `openPagedSync` accepts only P2. It opens a fresh descriptor and validates the manifest, schema and dictionary, then verifies each 8 KiB body page against the pinned manifest before decoding it. An unrelated damaged page can remain undetected until touched. A damaged page throws, never returns a false miss. Run `verify-packed` before distributing files or when you need a full semantic check, including every ID and row. Digests detect accidental damage, not substitution of a file with another valid one.
+**Verification timing is a choice.** The default eager readers checksum all bytes and validate the dictionary and every index entry before returning. `openPagedSync` accepts only P2. It opens a fresh descriptor, validates the manifest and schema, and scans bounded dictionary addresses. Every touched 8 KiB body page is verified against the pinned manifest before any bytes from it are used. Shared dictionary values are decoded only on first use, or during a full export. Returned documents receive their own copies of shared nested values. An unrelated damaged page can remain undetected until touched. A damaged page throws, never returns a false miss. Run `verify-packed` before distributing files or when you need a full semantic check, including every ID and row. Digests detect accidental damage, not substitution of a file with another valid one.
 
 Pages are private to one handle and retained until close. Replacing the path does not switch an existing handle to the new file. Reopen to see a new snapshot. Large dictionaries, many collections or whole scans reduce the startup and memory advantage. Calls are synchronous: prefer a worker thread if a page fault must not block your event loop.
 
@@ -96,6 +96,12 @@ Run `node benchmarks/packed-startup.ts` after building the engine. [Mac arm64 sa
 | SQLite, columns | 0.148 ms | 0.332 ms | 7.083 µs |
 
 The P2 file was **2,824,342 bytes**, including 439,104 index bytes and 11,916 manifest bytes. P1 was 2,977,130 bytes including a 658,656-byte index. P2 reads requested 20,108 bytes at open, 36,492 through the median first hit, and eventually the entire file for the all-ID check. These are application bytes, not physical disk traffic. Warm timings use 2,400 IDs over five passes after the all-ID check. The on-demand path traded some warmed speed for a much smaller initial read. Its startup lead over SQLite was narrow and may reverse elsewhere. These are immutable catalog lookups, not transaction, cache-cold or server benchmarks.
+
+### Dictionary-heavy startup
+
+[Paired Linux sample](../benchmarks/linux-x64.p2-dictionary-paired.sample.json): 50,000 synthetic contact rows, 10,282 shared values. Same immutable snapshot, same program, alternating 600 fresh opens per reader, OS cache not purged. Deferring dictionary materialization cut median open + first materialized hit from **1.8406 ms to 0.5632 ms**; both modes read 352,864 bytes at open. Warm medians were effectively unchanged (1.272 µs and 1.282 µs, 24,000 samples per reader). The improvement is mostly less decoding and allocation, not fewer reads. The check at open is still proportional to the number of shared values.
+
+Reproduce against the previous reader with `node benchmarks/p2-dictionary-paired.ts BASELINE/src/packed.ts SYNTHETIC-DOCUMENTS.json`. The fixture must be a JSON array of records keyed by a unique string or safe-integer `id`. The bench prints hashes and measurements only, not records.
 
 ## Earlier P1 read comparison
 

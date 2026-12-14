@@ -151,3 +151,85 @@ test("P2: cached index blocks preserve exact colliding IDs across a block bounda
         assert.deepEqual(db.export()[0].records,records);
     }finally{db.close();}
 }));
+
+function dictionaryRanges(data: Buffer) {
+    const size = data.readUInt32LE(8), pageSize = 8192;
+    const root = 16 + Math.ceil(size / pageSize) * 32 + data.readUInt32LE(12) * 4;
+    const body = root + 32;
+    const count = data.readUInt32LE(body + 4);
+    const ranges: {prefix:number; start:number; size:number}[] = [];
+    let cursor = body + 8;
+    for (let i = 0; i < count; i++) {
+        const size = data.readUInt32LE(cursor);
+        ranges.push({prefix: cursor, start: cursor + 4, size});
+        cursor += 4 + size;
+    }
+    return {root, body, pageSize, ranges};
+}
+test("P2: deferred dictionary values cross verified pages, keep their own copies and preserve the row cursor", () => fixture(async (source, file) => {
+    const records = Array.from({length: 640}, (_, i) => ({
+        id: i, data: {list: [`item-${i % 320}`, {label: "صوت" + "a".repeat(240)}]}, zAfter: i + 1,
+    }));
+    await writeFile(source, await formatVDONCatalog([{collection: "Items", idField: "id", records}]));
+    await packPagedVDON(source, file);
+    const b = await readFile(file);
+    const {body, ranges, pageSize} = dictionaryRanges(b);
+    assert.equal(ranges.length, 320);
+    assert.ok(ranges.some(a => Math.floor((a.start - body) / pageSize) !==
+        Math.floor((a.start - body + a.size - 1) / pageSize)));
+    const db = openPagedSync(file);
+    try {
+        const items = db.collection("Items");
+        const [a,b] = items.findMany([319,639]);
+        assert.deepEqual([a,b], [records[319], records[639]]);
+        (a!.data as {list: string[]}).list[0] = "mutated";
+        assert.deepEqual(b,records[639]);
+        for (const row of records) assert.deepEqual(items.findUnique(row.id), row);
+        assert.deepEqual(db.export()[0].records, records);
+    } finally { db.close(); }
+}));
+
+test("P2: a malformed shared value never decodes or affects another row; malformed bounds still fail at open", () => fixture(async (source, file) => {
+    const records = [1,2,3,4].map(id => ({
+        id, data: {label: id < 3 ? "broken-entry" : "other-entry"}, zAfter: true,
+    }));
+    await writeFile(source, await formatVDONCatalog([{collection: "Items", idField: "id", records}]));
+    await packPagedVDON(source, file);
+    const valid = await readFile(file), {body, root, ranges, pageSize} = dictionaryRanges(valid);
+    const a = ranges.find(r => valid.subarray(r.start, r.start + r.size).includes("broken-entry"))!;
+    assert.ok(a);
+    const damaged = Buffer.from(valid);
+    damaged[a.start] = 9; // nested reference where only an inline value is valid
+    await writeFile(file, damaged);
+    assert.throws(() => openPagedSync(file), /page .*checksum mismatch/);
+
+    // Compare checksum and structural validation using a deliberately sealed
+    // malformed local fixture; compiler output cannot contain these structures.
+    function reseal(b: Buffer) {
+        for (let i = body, p = 16; i < b.length; i += pageSize, p += 32) {
+            hash("sha256", b.subarray(i, i + pageSize), "buffer").copy(b, p);
+        }
+        hash("sha256", b.subarray(0,root), "buffer").copy(b, root);
+    }
+    reseal(damaged);
+    await writeFile(file, damaged);
+    const db = openPagedSync(file);
+    try {
+        const items = db.collection("Items");
+        assert.deepEqual(items.findUnique(4),records[3]);
+        assert.throws(() => items.findUnique(1), /nested dictionary reference/);
+        assert.throws(() => items.findUnique(2), /nested dictionary reference/);
+        assert.deepEqual(items.findUnique(3),records[2]);
+        assert.throws(() => db.export(), /nested dictionary reference/);
+    } finally { db.close(); }
+    await assert.rejects(openPacked(file), /nested dictionary reference/);
+    await assert.rejects(verifyPacked(file), /invalid packed dictionary entry/);
+
+    for (const length of [0,1025]) {
+        const badLength = Buffer.from(valid);
+        badLength.writeUInt32LE(length, a.prefix);
+        reseal(badLength);
+        await writeFile(file, badLength);
+        assert.throws(() => openPagedSync(file), /truncated dictionary|exceeds limit/);
+    }
+}));
