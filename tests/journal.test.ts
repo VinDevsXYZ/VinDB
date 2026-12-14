@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, readFile, writeFile, appendFile, copyFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, appendFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { buildVDON, createJournal, openJournal, openVDON, verifyJournal, VinDBJournalError } from '../src/api.ts';
+import { buildVDON, createJournal, openJournal, openVDON, restoreJournal, verifyJournal, VinDBJournalError } from '../src/api.ts';
 
 const schema = {collection:"GameItems",idField:"id",indexes:["rarity","score"]};
 async function fixture(fn: (p:string)=>Promise<void>) {
@@ -60,7 +60,8 @@ test("invalid batch never mutates; backed up bytes verify and restore all docume
         await db.commit(2,[{delete:"new"}]);
     }finally{await db.close();}
     assert.deepEqual(await verifyJournal(backup),{revision:2,records:2});
-    await copyFile(backup,restored);
+    await restoreJournal(backup,restored);
+    await assert.rejects(restoreJournal(backup,restored),/file exists/i);
     const recovered=await openJournal(restored);
     try{
         assert.equal((await recovered.get("root")).record,null);

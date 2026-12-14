@@ -148,6 +148,8 @@ export type JournalSchema = { collection: string; idField: string; indexes?: str
 
 export const createJournal = (path: string, schema: JournalSchema, binary?: string) =>
     command(["journal-init", resolve(path)], JSON.stringify(schema), binary);
+export const restoreJournal = (backup: string, destination: string, binary?: string) =>
+    command(["journal-restore", resolve(backup), resolve(destination)], undefined, binary);
 export const verifyJournal = async (path: string, binary?: string): Promise<{ revision: number; records: number }> =>
     JSON.parse(await nativeOutput(["journal-verify", resolve(path)], undefined, binary));
 

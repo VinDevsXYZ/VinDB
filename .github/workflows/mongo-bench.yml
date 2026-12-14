@@ -1,0 +1,43 @@
+name: MongoDB catalog benchmark
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    services:
+      mongodb:
+        image: mongo:8.0
+        ports:
+          - '127.0.0.1:37017:27017'
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval 5s
+          --health-timeout 4s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run build:engine
+      - name: Run same-fixture comparison
+        shell: bash
+        env:
+          VINDB_BENCH_MONGO_PORT: 37017
+        run: |
+          set -euo pipefail
+          deps="$(mktemp -d)"
+          trap 'rm -rf "$deps"' EXIT
+          npm install --prefix "$deps" --no-audit --no-fund mongodb@6
+          NODE_PATH="$deps/node_modules" node benchmarks/catalog.ts 54888 > catalog-result.json
+          node -e 'const j=require("./catalog-result.json"); console.log(JSON.stringify(j,null,2))'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-benchmark
+          path: catalog-result.json

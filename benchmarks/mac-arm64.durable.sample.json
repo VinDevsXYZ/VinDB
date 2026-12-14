@@ -1,0 +1,20 @@
+{
+  "host": "darwin-arm64",
+  "node": "v25.2.1",
+  "atomic_batches": 200,
+  "documents_per_batch": 2,
+  "durability": {
+    "vindb": "F_FULLFSYNC on macOS, fsync on Linux, before acknowledgment",
+    "sqlite": "WAL, synchronous FULL, fullfsync ON"
+  },
+  "vindb": {
+    "p50_ms": 2.975917000000038,
+    "p99_ms": 4.064334000000002,
+    "closed_file_bytes": 33206
+  },
+  "sqlite": {
+    "p50_ms": 3.0286250000000337,
+    "p99_ms": 4.2068329999999605,
+    "closed_file_bytes": 16384
+  }
+}

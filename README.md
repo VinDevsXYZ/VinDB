@@ -1,8 +1,8 @@
 # VinDB
 
-**Readable on disk. Fast on the first lookup.** VinDB starts from TypeScript, uses a dependency-free Go engine for VDON, and reads one small index partition and one row for the first lookup by ID. No database service to manage.
+**Editable document catalogs. Indexed local reads.** VinDB starts from TypeScript, uses a dependency-free Go engine for VDON, and reads one small index partition and one row for the first lookup by ID. No database service to manage.
 
-**Status: alpha.** The extracted TypeScript engine reads and writes checksummed v1 collections with the original sharding and WAL formats. The Go-backed VDON v2 implementation builds immutable generations, then opens them for exact-ID lookups. VDON v2 does not yet provide incremental writes, transactions, secondary indexes, or live upgrades. Do not point this alpha at a production directory.
+**Status: alpha.** The extracted TypeScript engine reads and writes checksummed v1 collections with the original sharding and WAL formats. The Go-backed VDON v2 implementation builds immutable generations, then opens them for exact-ID lookups. The separate [transactional journal preview](docs/journal.md) adds single-writer atomic batches, secondary equality indexes, and verified backups. No live upgrades or failover. Do not point this alpha at a production directory.
 
 ## Run
 
@@ -37,6 +37,8 @@ try {
 `VinDB` in `./src/legacy.ts` is the v1 query engine with injected model metadata and an explicit storage directory. It preserves its Prisma-style operations without requiring Prisma. Run it with a single writer, never against a live shared store. Call `flushPendingPersists()` before orderly shutdown. The v1 smoke test supplies a schema, creates a record, persists it, reopens it, and migrates its shards.
 
 Run the benchmark with `node tests/bench.ts 54888`. On a Mac with a warm OS file cache, a 54,888-record synthetic run measured 2.80 ms median and 3.87 ms p99 to the first ID lookup, including Go startup. Data plus index used 7.55 MB vs. 10.58 MB of compact uncompressed JSON. This isn't a MongoDB comparison. The benchmark records process-start-to-first-ID time and total directory bytes, including the offset index; the OS page cache is not purged.
+
+See the reproducible [SQLite/MongoDB game catalog benchmark and pilot](benchmarks/) for the same-workload read comparison and the separate durable-write benchmark. MongoDB was not measured in the recorded sample.
 
 ## Move data in and out
 

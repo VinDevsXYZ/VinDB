@@ -99,7 +99,7 @@ func writeNewJournal(path string, r io.Reader) error {
 	if _, e = io.Copy(f, r); e != nil {
 		return e
 	}
-	if e = f.Sync(); e != nil {
+	if e = syncJournal(f); e != nil {
 		return e
 	}
 	if e = f.Close(); e != nil {
@@ -233,7 +233,7 @@ func (j *journal) replay(repair bool) error {
 		if e = j.file.Truncate(offset); e != nil {
 			return e
 		}
-		if e = j.file.Sync(); e != nil {
+		if e = syncJournal(j.file); e != nil {
 			return e
 		}
 	}
@@ -348,7 +348,7 @@ func (j *journal) transact(expected *uint64, changes []mutation) error {
 		j.poisoned = true
 		return e
 	}
-	if e = j.file.Sync(); e != nil {
+	if e = syncJournal(j.file); e != nil {
 		j.poisoned = true
 		return e
 	}
@@ -437,7 +437,35 @@ func (j *journal) request(q journalRequest) (map[string]any, error) {
 	}
 	return reply, nil
 }
+func restoreJournal(source, target string) error {
+	f, e := os.Open(source)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil {
+		return e
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("backup must be a regular file")
+	}
+	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); e != nil {
+		return e
+	}
+	j := &journal{file: f, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
+	if e = j.replay(false); e != nil {
+		return e
+	}
+	return writeNewJournal(target, io.NewSectionReader(f, 0, st.Size()))
+}
 func journalCommand(args []string, in io.Reader, out io.Writer) error {
+	if args[0] == "journal-restore" {
+		if len(args) != 3 {
+			return fmt.Errorf("expected backup and new destination paths")
+		}
+		return restoreJournal(args[1], args[2])
+	}
 	if len(args) != 2 {
 		return fmt.Errorf("expected one journal path")
 	}

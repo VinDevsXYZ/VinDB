@@ -42,3 +42,7 @@ Startup numbers include opening the client's read path plus a first read (30 sam
 | Warm exact-ID p50 | 0.183 ms | 0.007 ms |
 
 This fixture used about 30% less storage in VinDB; SQLite was faster at both read measurements. MongoDB was not installed on the test system, so there is no MongoDB number.
+
+## Durable two-document update benchmark
+
+Run `node benchmarks/durable.ts` after building the engine. This compares the transactional journal (not the read-only VDON generation) with SQLite WAL + FULL sync on 200 acknowledged updates of two documents and one secondary index. It verifies the final state after reopening both stores. [Recorded macOS output](mac-arm64.durable.sample.json): about 2.98 ms vs 3.03 ms median for VinDB and SQLite respectively. That small gap is not evidence of a performance lead. The VinDB log was 33,206 bytes vs 16,384 bytes for SQLite after close. This tiny database does not test compaction, throughput at scale, concurrent writes, or MongoDB durability.
