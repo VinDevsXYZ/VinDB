@@ -5,7 +5,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
 import type { BuildInput, Document } from "./api.ts";
-import { LIMIT, MAX_ROWS, MAGIC, PAGE, BLOCK, fail, openPages, verifyPages } from "./packed-pages.ts";
+import { LIMIT, MAX_ROWS, isPagedMagic, PAGE, BLOCK, fail, openPages, verifyPages } from "./packed-pages.ts";
 
 type ID = string | number;
 type V = Document[string];
@@ -54,7 +54,7 @@ function copyAnchor(v: V): V {
 }
 
 function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
-    const full = !sparse && bytes.toString("latin1", 0, 8) === MAGIC ? verifyPages(bytes) : undefined;
+    const full = !sparse && isPagedMagic(bytes.toString("latin1", 0, 8)) ? verifyPages(bytes) : undefined;
     const boundaries = sparse?.fences ?? full?.fences;
     const paged = !!boundaries;
     const width = paged ? 8 : 12;

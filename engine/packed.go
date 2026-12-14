@@ -487,18 +487,23 @@ func (r *packedCursor) value(depth int, dict []json.RawMessage) (json.RawMessage
 
 func decodePacked(data []byte) ([]Input, error) {
 	var body, fences []byte
-	paged := len(data) >= 8 && string(data[:8]) == packPagedMagic
+	compressed := len(data) >= 8 && string(data[:8]) == packCompressedMagic
+	paged := compressed || (len(data) >= 8 && string(data[:8]) == packPagedMagic)
 	width := packEntry
 	if paged {
 		var err error
-		body, fences, err = unwrapPaged(data)
+		if compressed {
+			body, fences, err = unwrapCompressedPaged(data)
+		} else {
+			body, fences, err = unwrapPaged(data)
+		}
 		if err != nil {
 			return nil, err
 		}
 		width = packPagedEntry
 	} else {
 		if len(data) < 16+sha256.Size || len(data) > packLimit || string(data[:8]) != packMagic {
-			return nil, fmt.Errorf("invalid VINDBP1 or VINDBP2 snapshot")
+			return nil, fmt.Errorf("invalid VINDBP1, VINDBP2 or VINDBP3 snapshot")
 		}
 		signed := data[:len(data)-sha256.Size]
 		sum := sha256.Sum256(signed)
@@ -650,7 +655,7 @@ func decodePacked(data []byte) ([]Input, error) {
 
 func packedCommand(args []string, out io.Writer) error {
 	if (args[0] == "verify-packed" && len(args) != 2) || (args[0] != "verify-packed" && len(args) != 3) {
-		return fmt.Errorf("usage: vindb pack|pack-paged|unpack INPUT NEW_FILE, or verify-packed FILE")
+		return fmt.Errorf("usage: vindb pack|pack-paged|compress-paged|expand-paged|unpack INPUT NEW_FILE, or verify-packed FILE")
 	}
 	src, e := os.OpenFile(args[1], os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
@@ -671,12 +676,19 @@ func packedCommand(args []string, out io.Writer) error {
 	if len(data) > packLimit || int64(len(data)) != st.Size() {
 		return fmt.Errorf("source changed or too large")
 	}
-	if args[0] == "pack" || args[0] == "pack-paged" {
-		catalog, e := readCatalog(bytes.NewReader(data))
-		if e != nil {
-			return e
+	if args[0] == "pack" || args[0] == "pack-paged" || args[0] == "compress-paged" || args[0] == "expand-paged" {
+		var encoded []byte
+		if args[0] == "compress-paged" {
+			encoded, e = compressPaged(data)
+		} else if args[0] == "expand-paged" {
+			encoded, e = decompressPaged(data)
+		} else {
+			catalog, parseErr := readCatalog(bytes.NewReader(data))
+			if parseErr != nil {
+				return parseErr
+			}
+			encoded, e = encodePackedVersion(catalog, args[0] == "pack-paged")
 		}
-		encoded, e := encodePackedVersion(catalog, args[0] == "pack-paged")
 		if e != nil {
 			return e
 		}

@@ -294,6 +294,12 @@ export const packVDON = (source: string, destination: string, binary?: string) =
 /** Compile a new page-verified P2 snapshot for openPagedSync or eager readers. */
 export const packPagedVDON = (source: string, destination: string, binary?: string) =>
     command(["pack-paged", resolve(source), resolve(destination)], undefined, binary);
+/** Opt-in page compression. Output is new and directly queryable; source is untouched. */
+export const compressPagedVDON = (source: string, destination: string, binary?: string) =>
+    command(["compress-paged", resolve(source), resolve(destination)], undefined, binary);
+/** Restore the original P2 bytes for older readers. */
+export const expandPagedVDON = (source: string, destination: string, binary?: string) =>
+    command(["expand-paged", resolve(source), resolve(destination)], undefined, binary);
 /** Write a fresh indented .vdon catalog; lexical formatting may normalize. */
 export const unpackVDON = (source: string, destination: string, binary?: string) =>
     command(["unpack", resolve(source), resolve(destination)], undefined, binary);

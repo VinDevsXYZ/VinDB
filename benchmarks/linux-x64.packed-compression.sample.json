@@ -1,0 +1,138 @@
+{
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.24.0"
+  },
+  "conditions": "Synthetic sources, local storage, warm OS cache not explicitly flushed, unopened reader each first hit, one batch of 2400 verified warmups before single-ID warm reads. Gzip is a distribution-only size control.",
+  "catalog": {
+    "fixtureSha256": "d7d5c69368edeeeb6ab2ffda17a386c11aa7709b69a5f159871a4cb38d1dc5c8",
+    "fixtureRows": 54888,
+    "exactP2RoundTrip": true,
+    "bytes": {
+      "p2": 2824342,
+      "p3": 828461,
+      "gzipLevel9NotQueryable": 774800
+    },
+    "compressAndVerifyMs": 198.4,
+    "readers": {
+      "p2": {
+        "openAndFirstMs": {
+          "n": 30,
+          "p50": 0.162,
+          "p95": 0.512,
+          "p99": 3.266
+        },
+        "warmLookupUs": {
+          "n": 12000,
+          "p50": 2.533,
+          "p95": 4.337,
+          "p99": 7.211
+        },
+        "diskBytesAtFirstHit": {
+          "n": 30,
+          "p50": 36492,
+          "p95": 44684,
+          "p99": 44684
+        },
+        "verifiedPagesAtFirstHit": {
+          "n": 30,
+          "p50": 3,
+          "p95": 4,
+          "p99": 4
+        }
+      },
+      "p3": {
+        "openAndFirstMs": {
+          "n": 30,
+          "p50": 0.379,
+          "p95": 0.791,
+          "p99": 1.547
+        },
+        "warmLookupUs": {
+          "n": 12000,
+          "p50": 2.183,
+          "p95": 3.896,
+          "p99": 6.209
+        },
+        "diskBytesAtFirstHit": {
+          "n": 30,
+          "p50": 29378,
+          "p95": 36765,
+          "p99": 36786
+        },
+        "verifiedPagesAtFirstHit": {
+          "n": 30,
+          "p50": 3,
+          "p95": 4,
+          "p99": 4
+        }
+      }
+    }
+  },
+  "diverse": {
+    "fixtureSha256": "64d0547651ab69c5c72cbf12b71ba6c8f16daebf4420e2f601f6bfe148dfeaf6",
+    "fixtureRows": 54888,
+    "exactP2RoundTrip": true,
+    "bytes": {
+      "p2": 6626408,
+      "p3": 2980261,
+      "gzipLevel9NotQueryable": 2959314
+    },
+    "compressAndVerifyMs": 313.8,
+    "readers": {
+      "p2": {
+        "openAndFirstMs": {
+          "n": 30,
+          "p50": 0.188,
+          "p95": 0.423,
+          "p99": 0.427
+        },
+        "warmLookupUs": {
+          "n": 12000,
+          "p50": 3.706,
+          "p95": 4.997,
+          "p99": 8.233
+        },
+        "diskBytesAtFirstHit": {
+          "n": 30,
+          "p50": 51276,
+          "p95": 59468,
+          "p99": 67660
+        },
+        "verifiedPagesAtFirstHit": {
+          "n": 30,
+          "p50": 3,
+          "p95": 4,
+          "p99": 5
+        }
+      },
+      "p3": {
+        "openAndFirstMs": {
+          "n": 30,
+          "p50": 0.419,
+          "p95": 1.024,
+          "p99": 2.204
+        },
+        "warmLookupUs": {
+          "n": 12000,
+          "p50": 3.616,
+          "p95": 4.977,
+          "p99": 27.391
+        },
+        "diskBytesAtFirstHit": {
+          "n": 30,
+          "p50": 48152,
+          "p95": 55699,
+          "p99": 59003
+        },
+        "verifiedPagesAtFirstHit": {
+          "n": 30,
+          "p50": 3,
+          "p95": 4,
+          "p99": 5
+        }
+      }
+    }
+  }
+}
