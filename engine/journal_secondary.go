@@ -195,6 +195,10 @@ func (b *pagedJournalBase) loadSecondary(f *os.File, p secondaryPage) ([]indexed
 
 // Verify each secondary against all immutable rows, independent of the write tail.
 func (b *pagedJournalBase) verifyIndexes(f *os.File) error {
+	// An explicit scrub must read the file, not trust pages checked earlier.
+	b.cached, b.verifiedJournalPage = -1, verifiedJournalPage{}
+	b.recent, b.recentBytes = nil, 0
+	b.secCacheOffset, b.secCache = 0, nil
 	base := map[string]Record{}
 	for i := range b.Pages {
 		rows, e := b.load(f, i)

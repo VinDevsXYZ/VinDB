@@ -17,6 +17,8 @@ const (
 	pagedJournalPageTarget    = 64 << 10
 	pagedJournalManifestLimit = 8 << 20
 	pagedJournalTailLimit     = 8 << 20
+	pagedJournalCacheBudget   = 1 << 20
+	pagedJournalCachePages    = 16
 )
 
 type journalPage struct {
@@ -33,14 +35,26 @@ type pagedJournalManifest struct {
 	Pages     []journalPage        `json:"pages"`
 	Secondary []secondaryDirectory `json:"secondary,omitempty"`
 }
+type verifiedJournalPage struct {
+	raw  []byte
+	keys []string
+	ends []int
+}
+
+type journalPageCacheEntry struct {
+	index int
+	cost  int
+	page  verifiedJournalPage
+}
+
 type pagedJournalBase struct {
 	pagedJournalManifest
-	tailStart      int64
-	tailBytes      int64
-	cached         int
-	raw            []byte
-	keys           []string
-	ends           []int
+	tailStart int64
+	tailBytes int64
+	cached    int
+	verifiedJournalPage
+	recent         []journalPageCacheEntry
+	recentBytes    int
 	secCacheOffset int64
 	secCache       []indexedKey
 }
@@ -96,6 +110,14 @@ func (b *pagedJournalBase) readPage(f *os.File, i int) error {
 	if b.cached == i {
 		return nil
 	}
+	for hit, entry := range b.recent {
+		if entry.index == i {
+			copy(b.recent[1:hit+1], b.recent[:hit])
+			b.recent[0] = entry
+			b.cached, b.verifiedJournalPage = i, entry.page
+			return nil
+		}
+	}
 	p := b.Pages[i]
 	raw := make([]byte, p.Size)
 	if _, err := f.ReadAt(raw, p.Offset); err != nil {
@@ -123,7 +145,29 @@ func (b *pagedJournalBase) readPage(f *os.File, i int) error {
 	if last != p.Last || ends[len(keys)] != len(c.p) {
 		return fmt.Errorf("paged journal row directory does not cover the page")
 	}
-	b.cached, b.raw, b.keys, b.ends = i, c.p, keys, ends
+	page := verifiedJournalPage{c.p, keys, ends}
+	b.cached, b.verifiedJournalPage = i, page
+	// Only indexed journals retain extra pages. Range results often jump across
+	// primary pages. A single oversized row remains readable, but it
+	// cannot evict the working set or occupy the reusable cache.
+	if len(b.Secondary) > 0 {
+		cost := len(raw) + len(keys)*16 + len(ends)*8
+		for _, key := range keys {
+			cost += len(key)
+		}
+		if cost <= pagedJournalCacheBudget {
+			for len(b.recent) == pagedJournalCachePages || b.recentBytes+cost > pagedJournalCacheBudget {
+				last := len(b.recent) - 1
+				b.recentBytes -= b.recent[last].cost
+				b.recent[last] = journalPageCacheEntry{}
+				b.recent = b.recent[:last]
+			}
+			b.recent = append(b.recent, journalPageCacheEntry{})
+			copy(b.recent[1:], b.recent[:len(b.recent)-1])
+			b.recent[0] = journalPageCacheEntry{i, cost, page}
+			b.recentBytes += cost
+		}
+	}
 	return nil
 }
 
