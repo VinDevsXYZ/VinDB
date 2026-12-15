@@ -135,3 +135,25 @@ Measured on 1,024-value synthetic blocks, including headers:
 On an Apple M3 Pro, the median of three local encoder runs was 1.82 µs per random block with detection and 1.69 µs without it. These compare memory-only kernels, not import or disk-read times. The delta numbers are an estimate for one simple encoding, not a Parquet or other engine result. [Parquet's delta encoding](https://parquet.apache.org/docs/file-format/data-pages/encodings/) can use different bit widths across miniblocks.
 
 Run `cd engine && go test -v ./internal/formulablock && go test ./internal/formulablock -run '^$' -bench BenchmarkDetector -benchmem`. The current prototype does not alter any VinDB or VDON file format. It does not fit floating-point data, promise monotonic ranges, or expose a reader for foreign encoded bytes. Test real coordinate and field arrays, floating-point bit identity, and competing compressed formats before integrating it.
+
+### NOAA sea-surface temperature: real grid, mixed result
+
+The [NOAA ERSST v5 ASCII grid](https://www.ncei.noaa.gov/pub/data/cmb/ersst/v5/ascii/Readme) provides 180 longitudes, 89 latitudes and 12 monthly grids. The temperature field uses integer hundredths of a degree, with `-9999` for missing cells. The test decoded every original integer including missing cells. This is not a floating-point test.
+
+| Field | Automatic | Seekable integer bit-pack | Block DEFLATE |
+|---|---:|---:|---:|
+| Longitude + latitude axes | 40 B | 316 B | 534 B |
+| 192,240 temperature entries | 338,676 B | 338,676 B | 299,457 B |
+
+Only the two coordinate axes selected formulas. All 188 temperature blocks fell back to ordinary bit-packing. A schema that already describes the equally spaced axes can also store them as two ranges; the advantage here is discovering the rule without that hint. Sizes are block payloads, including codec headers, and exclude the identical in-memory directory of block offsets.
+
+Median of three Apple M3 Pro runs: two random longitude values, about 0.40 µs for formula or bit-pack and 6.48 µs for block DEFLATE. Two random temperature positions took 0.83 µs for the automatic fallback, 0.84 µs for bit-pack, and 48.30 µs for DEFLATE. Each method reads a block once when the two positions share it. Reads use the warm OS file cache, not cold device I/O. Encoding and writing the temperature field into the OS cache took 1.13, 1.09 and 12.00 ms respectively, without fsync. This tests a small local codec, not whole-database performance, Parquet or zfp.
+
+```sh
+curl -fL 'https://www.ncei.noaa.gov/pub/data/cmb/ersst/v5/ascii/ersst.v5.2020.asc' -o /tmp/ersst.v5.2020.asc
+cd engine
+export VINDB_NOAA_GRID=/tmp/ersst.v5.2020.asc
+export VINDB_NOAA_SHA256=efbfe4c988e6961c7b49daf9ecab61d365f3e84eb500b07e3da81613a9ad207e
+go test -v ./internal/formulablock -run TestNOAAExactGrid
+go test ./internal/formulablock -run '^$' -bench BenchmarkNOAAExactGrid -benchtime 120ms -count=3
+```
