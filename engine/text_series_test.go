@@ -179,6 +179,21 @@ func TestVDONSeriesSpansWidthAndIntegerBoundaries(t *testing.T) {
 	}
 }
 
+func TestVDONSeriesWitnessPreservesUnalignedMinimumRun(t *testing.T) {
+	for start := range 4 {
+		all := seriesFixture("quadratic", 15)
+		for i, row := range all[0].Records {
+			if i < start || i >= start+seriesMin {
+				row["y"] = json.RawMessage("null")
+			}
+		}
+		if spans := findSeriesSpans(all[0].Records, []string{"id", "y"}, nil); len(spans) != 1 ||
+			spans[0].start != start || spans[0].count != seriesMin {
+			t.Fatalf("missed unaligned run at %d", start)
+		}
+	}
+}
+
 func TestVDONSeriesRejections(t *testing.T) {
 	for _, line := range []string{
 		"@series(1025,(0,1,0),(0,1,0))",

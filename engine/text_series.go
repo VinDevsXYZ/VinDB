@@ -125,6 +125,23 @@ func canonicalSeriesCell(raw []byte) (int64, bool) {
 	return n, n >= -seriesSafe && n <= seriesSafe
 }
 
+// Any eligible eight-row span necessarily contains an entire four-row
+// aligned group. Probe one non-ID column first: a group must have a constant
+// second difference for that span to be possible. This rejects random narrow
+// columns without parsing the other columns or overlooking short valid runs.
+func hasSeriesWitness(rows []Record, key string) bool {
+	for i := 0; i+3 < len(rows); i += 4 {
+		a, oka := canonicalSeriesCell(rows[i][key])
+		b, okb := canonicalSeriesCell(rows[i+1][key])
+		c, okc := canonicalSeriesCell(rows[i+2][key])
+		d, okd := canonicalSeriesCell(rows[i+3][key])
+		if oka && okb && okc && okd && (c-b)-(b-a) == (d-c)-(c-b) {
+			return true
+		}
+	}
+	return false
+}
+
 type seriesSpan struct {
 	start, count int
 	line         []byte
@@ -137,7 +154,7 @@ type seriesSpan struct {
 // span also passes detectSeries' full byte/size check before it can replace
 // literals. Work and memory are bounded by one existing series window.
 func findSeriesSpans(rows []Record, keys []string, notes map[string]string) []seriesSpan {
-	if len(rows) < seriesMin || len(keys) == 0 || len(keys) > seriesWidth {
+	if len(rows) < seriesMin || len(rows) > seriesMax || len(keys) == 0 || len(keys) > seriesWidth || !hasSeriesWitness(rows, keys[len(keys)-1]) {
 		return nil
 	}
 	var result []seriesSpan
