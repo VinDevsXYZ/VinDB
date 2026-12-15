@@ -47,3 +47,9 @@ Generate this representation explicitly with `formatVDONPositionalCatalog(input)
 The new writer orders common fields before sparse ones, preserves numeric tokens, scans literals directly, and caps the exact-repeat candidate table. It writes a reference only when that reference and its definition save bytes. It is not a global optimum search or a different compiled file format. The reader still returns documents for APIs that request them.
 
 Reproduce the four 100,000-row JSON comparisons from `engine` with `GOMAXPROCS=2 VINDB_POSITIONAL_MATRIX=1 go test -run '^TestPositionalMatrix$' -v -count=1`. The fixtures include shared objects, unique nested data, sparse fields, and exact large numbers. Use the matrix for individual results rather than assuming all catalogs are faster or smaller.
+
+## Faster legacy text path
+
+The existing keyed writer remains the default. It counts up to 8,192 distinct eligible raw values and investigates at most 256 nested objects for deltas. If the search cannot prove savings, it writes an ordinary literal. Nested JSON values with ordinary field names go through a native scanner without materializing a generic value tree; escaped or duplicate keys and unusually wide objects use the general parser. Scalar numbers stay exact, including their source precision. Bounded search can produce fewer anchors without changing the data.
+
+On the 100,000-record native Go matrix (Mac M3 Pro), the unique-nested case took 120 ms to write versus 2,259 ms in the earlier VDON run and 108 ms for JSON in the new run. The keyed output was still larger than JSON in that case. Use the opt-in positional layout when reducing recurring field overhead matters. Reproduce from `engine` with `GOMAXPROCS=2 VINDB_TEXT_MATRIX=1 go test -run '^TestVDONTextMatrix$' -v -count=1`.

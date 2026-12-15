@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { openPacked, openPackedBytes, packVDON, packPagedVDON, packPagedJSON, parseVDONCatalog, unpackVDON, verifyPacked, protectFile, recoverFile } from "../src/api.ts";
+import { formatVDONPositionalCatalog, openPagedSync, openPacked, openPackedBytes, packVDON, packPagedVDON, packPagedJSON, parseVDONCatalog, unpackVDON, verifyPacked, protectFile, recoverFile } from "../src/api.ts";
 
 async function fixture(fn:(dir:string)=>Promise<void>){
     const root=await mkdtemp(join(tmpdir(),"vindb-packed-"));
@@ -82,6 +82,27 @@ test("CLI and native TypeScript: editable VDON -> one non-JSON VinDB binary -> i
     const owned=openPackedBytes(raw);raw.fill(0);
     assert.deepEqual(owned.export(),data);
     owned.close();
+}));
+
+test("positional VDON crosses the public compiler without merging missing and null",()=>fixture(async root=>{
+    const input=join(root,"typed.vdon"),packed=join(root,"typed.vindb");
+    const original=await parseVDONCatalog(source);
+    const text=await formatVDONPositionalCatalog(original);
+    assert.match(text,/  @columns\(/);
+    assert.deepEqual(await parseVDONCatalog(text),original);
+    await writeFile(input,text);
+    await packPagedVDON(input,packed);
+    await verifyPacked(packed);
+    const reader=openPagedSync(packed);
+    try {
+        const items=reader.collection("Items");
+        const [numeric,string,absent]=items.findMany([1,"1","absent"]);
+        assert.equal(numeric?.optional,null);
+        assert.equal(Object.hasOwn(string!,"optional"),false);
+        assert.equal(absent,null);
+        assert.equal(Object.hasOwn(numeric!,"__proto__"),true);
+        assert.deepEqual(reader.export(),original);
+    } finally { reader.close(); }
 }));
 
 test("two actual FNV32 collisions return exact documents; missing IDs stay missing",()=>fixture(async root=>{
