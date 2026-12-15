@@ -88,3 +88,11 @@ The [64-slot candidate run](performance-candidate-results/ordered-leaf-tuned-122
 | Mixed | 1,507,615 | 1,246,029 | 14.17 | 58.68 |
 
 In this run pattern file builds were faster, but standalone verification and export were slower. The first verified read after opening was faster, but the native worker took longer to start, so this is not a first-result latency win. The single-field path remains slower than in-process P5. Later changes to other entry points were not part of this comparison.
+
+To isolate the cache change from format and transport, compare `d9dbe5c` with `0a5ad11`:
+
+```sh
+GOMAXPROCS=2 node benchmarks/ordered-leaf-paired.ts --cache-pair /path/to/d9dbe5c /path/to/0a5ad11 12288 3
+```
+
+In the [same-file cache run](performance-candidate-results/ordered-leaf-cache-12288-linux.json) each format fixture had 12 leaves. Both readers fully verified and read the same immutable bytes. The median trial p95 for field reads dropped from **698–1,000 µs** across the four fixtures to **72–96 µs**, an 88–93% reduction. The effect is specific to removing repeated leaf opens when more of these small leaves fit. This is not a ratio against P5, not a change in file size, and not a promise for files whose leaves still exceed the cache.
