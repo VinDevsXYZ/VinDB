@@ -618,6 +618,8 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("usage: vindb build|serve|verify GENERATION")
 	}
 	switch args[0] {
+	case "pack-large-jsonl", "verify-large-packed":
+		return largePackedCommand(args, out)
 	case "pack", "pack-paged", "pack-json-paged", "pack-indexed", "pack-json-indexed", "compress-paged", "expand-paged", "unpack", "verify-packed":
 		return packedCommand(args, out)
 	case "protect", "protect-journal", "protect-compact", "protect-journal-compact", "recover", "check-protected":

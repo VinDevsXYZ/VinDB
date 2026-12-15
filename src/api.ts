@@ -404,7 +404,7 @@ export const checkProtected = (archive: string, binary?: string) =>
 export const recoverFile = (archive: string, destination: string, binary?: string) =>
     protectedFileCommand("recover", archive, destination, binary);
 
-export { openPacked, openPackedBytes, openPagedSync } from "./packed.ts";
+export { openPacked, openPackedBytes, openPagedSync, openLargePagedSync } from "./packed.ts";
 /** Compile a hand-editable .vdon catalog into one new .vindb snapshot. */
 export const packVDON = (source: string, destination: string, binary?: string) =>
     command(["pack", resolve(source), resolve(destination)], undefined, binary);
@@ -420,6 +420,11 @@ export const packIndexedVDON = (source: string, destination: string, binary?: st
 /** Compile an opt-in P4 snapshot directly from JSON. */
 export const packIndexedJSON = (source: string, destination: string, binary?: string) =>
     command(["pack-json-indexed", resolve(source), resolve(destination)], undefined, binary);
+/** Build one large immutable collection from an NDJSON file using bounded temporary partitions. */
+export const packLargeJSONL = async (source: string, destination: string, schema: {collection:string;idField:string}, binary?: string): Promise<{collections:number; records:number; bytes:number; segments:number}> =>
+    JSON.parse(await nativeOutput(["pack-large-jsonl",resolve(source),resolve(destination),schema.collection,schema.idField],undefined,binary));
+export const verifyLargePacked = async (path: string, binary?: string): Promise<{collections:number; records:number; bytes:number; segments:number}> =>
+    JSON.parse(await nativeOutput(["verify-large-packed",resolve(path)],undefined,binary));
 /** Opt-in page compression. Output is new and directly queryable; source is untouched. */
 export const compressPagedVDON = (source: string, destination: string, binary?: string) =>
     command(["compress-paged", resolve(source), resolve(destination)], undefined, binary);

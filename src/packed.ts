@@ -5,7 +5,9 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
 import type { BuildInput, Document } from "./api.ts";
-import { LIMIT, MAX_ROWS, isPagedMagic, PAGE, BLOCK, fail, openPages, verifyPages, JUMP } from "./packed-pages.ts";
+import { LIMIT, MAX_ROWS, isPagedMagic, PAGE, BLOCK, fail, openPages, openPagesAt, verifyPages, JUMP } from "./packed-pages.ts";
+
+import { openLargeReader } from "./packed-large.ts";
 
 type ID = string | number;
 type V = Document[string];
@@ -16,6 +18,7 @@ type Table = {
     prefixes?: Uint32Array;
     fences?: Uint32Array;
     blocks?: DataView[];
+    recent?: number[];
     data: number;
     bytes: number;
 };
@@ -199,6 +202,7 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
         } finally { buf=rowBuffer;base=rowBase; }
         bounds[count]=limit;
         windows!.set(window,bounds);
+        if (sparse?.bounded && windows!.size > 64) windows!.delete(windows!.keys().next().value!);
         return bounds;
     }
     function readDeferredAnchor(ref: number, entries = anchorBoundaries, index = ref): V {
@@ -212,8 +216,10 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             end = entries[index + 1];
             load(cursor, end - cursor);
             const decoded = readAnchor();
-            if (directoryCache) directoryCache.set(ref,decoded);
-            else anchors[ref]=decoded;
+            if (directoryCache) {
+                directoryCache.set(ref,decoded);
+                if (sparse?.bounded && directoryCache.size > 256) directoryCache.delete(directoryCache.keys().next().value!);
+            } else anchors[ref]=decoded;
             return decoded;
         } finally {
             cursor = rowCursor;
@@ -272,6 +278,7 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
                 if (j && fences[j] < fences[j - 1]) fail("unordered index directory");
             }
             if (sparse) table.blocks = new Array<DataView>(blocks);
+            if (sparse?.bounded) table.recent = [];
         }
         tables.set(name, table);
         cursor = data + size;
@@ -350,6 +357,10 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             view = new DataView(buf.buffer, buf.byteOffset + start - base, size);
             validateRange(t, first, stop);
             blocks[block] = view;
+            if (t.recent) {
+                t.recent.push(block);
+                if (t.recent.length > 128) delete blocks[t.recent.shift()!];
+            }
         }
         return view;
     }
@@ -557,4 +568,14 @@ export function openPagedSync(path: string, options?: { dictionaryReadAhead?: bo
         pages.close();
         throw err;
     }
+}
+
+
+/** Open a one-file snapshot with independently verified, demand-loaded P4 segments. */
+export function openLargePagedSync(path: string, options?: { segmentCache?: number }) {
+    return openLargeReader(path, options?.segmentCache, fingerprint, (fd,start,size,root) => {
+        const pages = openPagesAt(fd,size,start,false,root);
+        try { return makePacked(Buffer.alloc(0),pages); }
+        catch (e) { pages.close(); throw e; }
+    });
 }

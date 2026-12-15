@@ -634,6 +634,12 @@ func decodePacked(data []byte) ([]Input, error) {
 // walkPacked checks exactly the same index coverage, cells and key hashes
 // when used on a staged file, but need not retain its reconstructed records.
 func walkPacked(data []byte, collect bool) ([]Input, error) {
+	return walkPackedChecked(data, collect, nil)
+}
+
+// verifyCheck may inspect the validated typed-ID fingerprint without
+// reconstructing whole records for metadata-only verification.
+func walkPackedChecked(data []byte, collect bool, verifyCheck func(uint32) error) ([]Input, error) {
 	var body, fences []byte
 	compressed := len(data) >= 8 && string(data[:8]) == packCompressedMagic
 	indexed := len(data) >= 8 && string(data[:8]) == packJumpMagic
@@ -811,6 +817,11 @@ func walkPacked(data []byte, collect bool) ([]Input, error) {
 				return nil, fmt.Errorf("invalid or duplicate packed ID")
 			}
 			ids[key] = true
+			if verifyCheck != nil {
+				if e = verifyCheck(v.hash); e != nil {
+					return nil, e
+				}
+			}
 			if collect {
 				items[j] = item
 			}

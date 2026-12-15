@@ -181,3 +181,33 @@ P4 uses the same uncompressed body as P2, plus an authenticated schema offset an
 On an M3 Pro with Node 25.2.1, one synthetic 500,000-row catalog and 100,000 dictionary entries used 6,260 extra bytes of manifest metadata. Median fresh handle plus first full record fell from 7.30 ms to 0.30 ms, and p95 fell from 9.36 ms to 0.53 ms. The median number of reads was 943 versus 8. The OS cache was warm, 70 opens per format, alternating order. p99 for P4 was 1.10 ms. Warm lookup p95 rose from 2.08 to 2.54 µs on this high-cardinality fixture; the startup improvement is not a blanket read speedup. A separate 25,000-entry experiment was 1.76 versus 0.17 ms median. Reproduce with `node benchmarks/paged-index-paired.ts BASELINE/src/packed.ts 500000 100000 p4`; use a baseline containing the same existing P2 read optimizations.
 
 After merging the direct compiler, a separate replay on the same 500,000-row fixture measured 7.27→0.27 ms median and 9.11→0.49 ms p95 for fresh handles. Warm point p95 was 2.21→2.33 µs. A dictionary-light workload dominated by opening many separate files will not necessarily see this gain.
+
+### Large single-file snapshot (P5 preview)
+
+Use the large builder for a single collection whose immutable snapshot is wider than P4's limits. This is **one** `.vindb` file, not a folder of shards. Feed it a UTF-8 NDJSON file (one JSON record per line) so the compiler doesn't have to load the whole input into memory:
+
+```sh
+bin/vindb pack-large-jsonl orders.jsonl orders.vindb Orders id
+bin/vindb verify-large-packed orders.vindb
+```
+
+```ts
+import { openLargePagedSync } from "@vindevs/vindb";
+
+const db = openLargePagedSync("./orders.vindb");
+try {
+  const orders = db.collection("Orders");
+  console.log(orders.count, orders.findUnique(123));
+  console.log(orders.findMany([123, 456], { strategy: "index" }));
+} finally {
+  db.close();
+}
+```
+
+Applications can call `packLargeJSONL(source, destination, {collection, idField})` and `verifyLargePacked(path)` directly. The builder uses 1 to 8,192 internal segments. It keeps one segment when the source fits the row, expanded-cell and staging byte budgets. The hashed typed ID selects a segment; missing IDs don't trigger a scan of the other segments, and a hash match doesn't substitute for the original ID. `iterateRecords()` traverses segment order, materializing one segment at a time; it does **not** preserve the original interleaved NDJSON order. Point lookup and batch results are independent of scan order.
+
+The checksummed directory uses 64-bit segment offsets and binds each P4 manifest hash. The lazy reader keeps one file handle, verifies pages before use, and bounds page, index and dictionary caches within each open segment. The default segment cache is eight (configurable from 1 to 16). A full native verify checks all rows and their partition placement. The builder validates the staged file before publishing it; it does not overwrite an existing destination.
+
+The earlier P1–P4 APIs and on-disk limits are unchanged. P5 has a finite, validated directory (up to 8,192 segments, each up to P4's 256 MiB and 1 million rows, with tighter builder budgets). It streams the source through temporary files, so leave disk space for the input, spools and output. Per-segment work memory can still be substantial. Wide, very large, or unusually skewed inputs that cannot fit those budgets fail cleanly. This preview doesn't make journals mutable at that scale, support several collections in one P5, or turn a single file into a distributed database.
+
+Run the real 1,000,003-row integration test with `npm run build:engine && VINDB_LARGE_SCALE=1 node --test tests/packed-large.test.ts`. It verifies all rows through the native verifier and checks exact lookups, typed IDs, null versus missing, and both batch strategies through the public reader. A separate sparse fixture checks an actual read past the 32-bit file offset boundary; it does not represent a full multi-gigabyte benchmark.
