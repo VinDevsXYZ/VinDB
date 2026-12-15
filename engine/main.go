@@ -57,38 +57,60 @@ func digest(b []byte) string {
 func bucketFor(id string) byte { return sha256.Sum256([]byte(id))[0] }
 
 func encode(v any) string {
+	var out strings.Builder
+	appendNotation(&out, v)
+	return out.String()
+}
+func appendNotation(out *strings.Builder, v any) {
 	switch x := v.(type) {
 	case nil:
-		return "None"
+		out.WriteString("None")
 	case bool:
 		if x {
-			return "True"
+			out.WriteString("True")
+		} else {
+			out.WriteString("False")
 		}
-		return "False"
 	case string:
 		p, _ := json.Marshal(x)
-		return "'" + strings.ReplaceAll(string(p[1:len(p)-1]), "'", "\\'") + "'"
-	case json.Number:
-		return x.String()
-	case []any:
-		a := []string{}
-		for _, e := range x {
-			a = append(a, encode(e))
+		out.WriteByte('\'')
+		for _, c := range p[1 : len(p)-1] {
+			if c == '\'' {
+				out.WriteByte('\\')
+			}
+			out.WriteByte(c)
 		}
-		return "[" + strings.Join(a, ", ") + "]"
+		out.WriteByte('\'')
+	case json.Number:
+		out.WriteString(x.String())
+	case []any:
+		out.WriteByte('[')
+		for i, e := range x {
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			appendNotation(out, e)
+		}
+		out.WriteByte(']')
 	case map[string]any:
-		keys := []string{}
+		keys := make([]string, 0, len(x))
 		for k := range x {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		a := []string{}
-		for _, k := range keys {
-			a = append(a, encode(k)+": "+encode(x[k]))
+		out.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			appendNotation(out, k)
+			out.WriteString(": ")
+			appendNotation(out, x[k])
 		}
-		return "{" + strings.Join(a, ", ") + "}"
+		out.WriteByte('}')
+	default:
+		panic("non-JSON value")
 	}
-	panic("non-JSON value")
 }
 
 // plainQuotedASCII recognizes only the subset whose bytes are unchanged by
@@ -108,6 +130,31 @@ func plainQuotedASCII(p string, quote byte) bool {
 }
 
 func notation(p json.RawMessage) (string, error) {
+	if len(p) > 0 {
+		switch p[0] {
+		case '[', '{':
+			if v, ok := scanNotation(p); ok {
+				return v, nil
+			}
+		case 't':
+			if string(p) == "true" {
+				return "True", nil
+			}
+		case 'f':
+			if string(p) == "false" {
+				return "False", nil
+			}
+		case 'n':
+			if string(p) == "null" {
+				return "None", nil
+			}
+		default:
+			if (p[0] == '-' || (p[0] >= '0' && p[0] <= '9')) && validNumberLiteral(p) {
+				return string(p), nil
+			}
+		}
+	}
+
 	if len(p) >= 2 && p[0] == '"' && plainQuotedASCII(string(p), '"') {
 		return "'" + string(p[1:len(p)-1]) + "'", nil
 	}
@@ -123,6 +170,14 @@ func notation(p json.RawMessage) (string, error) {
 	return encode(v), nil
 }
 
+func textDelimiter(c byte) bool {
+	switch c {
+	case ' ', '\t', '\r', '\n', '{', '}', '[', ']', ':', ',':
+		return true
+	}
+	return false
+}
+
 // lexical conversion is deliberately non-executable: no Python interpreter or eval.
 func decode(s string) (json.RawMessage, error) {
 	if plainQuotedASCII(s, '\'') {
@@ -131,7 +186,19 @@ func decode(s string) (json.RawMessage, error) {
 		copy(b[1:len(b)-1], s[1:len(s)-1])
 		return b, nil
 	}
+	switch s {
+	case "None":
+		return json.RawMessage("null"), nil
+	case "True":
+		return json.RawMessage("true"), nil
+	case "False":
+		return json.RawMessage("false"), nil
+	}
+	if len(s) > 0 && (s[0] == '-' || (s[0] >= '0' && s[0] <= '9')) && validNumberLiteral([]byte(s)) {
+		return json.RawMessage(s), nil
+	}
 	var j strings.Builder
+	j.Grow(len(s))
 	for i := 0; i < len(s); {
 		c := s[i]
 		if c == '\'' {
@@ -167,13 +234,13 @@ func decode(s string) (json.RawMessage, error) {
 			j.WriteByte('"')
 			continue
 		}
-		if strings.ContainsRune(" \t\r\n{}[]:,", rune(c)) {
+		if textDelimiter(c) {
 			j.WriteByte(c)
 			i++
 			continue
 		}
 		b := i
-		for i < len(s) && !strings.ContainsRune(" \t\r\n{}[]:,'", rune(s[i])) {
+		for i < len(s) && !textDelimiter(s[i]) && s[i] != '\'' {
 			i++
 		}
 		tok := s[b:i]
@@ -185,7 +252,7 @@ func decode(s string) (json.RawMessage, error) {
 		case "False":
 			j.WriteString("false")
 		default:
-			if !number.MatchString(tok) {
+			if !validNumberLiteral([]byte(tok)) {
 				return nil, fmt.Errorf("invalid value token")
 			}
 			j.WriteString(tok)

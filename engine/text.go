@@ -74,7 +74,7 @@ func writeCatalog(out io.Writer, all []Input) error {
 	if len(all) == 0 {
 		return fmt.Errorf("empty VDON catalog")
 	}
-	count := map[string]int{}
+	planner := newTextDictionaryPlanner()
 	names := map[string]bool{}
 	for _, x := range all {
 		if !ident.MatchString(x.Collection) || x.IDField == "" || names[x.Collection] {
@@ -91,21 +91,11 @@ func writeCatalog(out io.Writer, all []Input) error {
 				return fmt.Errorf("duplicate record ID")
 			}
 			ids[id] = true
-			for k, raw := range row {
-				if k == x.IDField {
-					continue
-				}
-				v, e := notation(raw)
-				if e != nil {
-					return e
-				}
-				if len(v) >= 7 && len(v) <= 1024 {
-					count[v]++
-				}
-			}
+			planner.observe(row, x.IDField)
 		}
 	}
-	dict := makeDictionary(count)
+	dict, byRaw := planner.render()
+
 	w := bufio.NewWriter(out)
 	for i, v := range dict.values {
 		fmt.Fprintf(w, "^%d = %s\n", i+2, v)
@@ -114,11 +104,22 @@ func writeCatalog(out io.Writer, all []Input) error {
 		fmt.Fprintln(w)
 	}
 	var keys []string // Reuse sorted-key scratch between records.
+	fieldNames := make(map[string]string)
+	renderField := func(key string) string {
+		if rendered, ok := fieldNames[key]; ok {
+			return rendered
+		}
+		rendered := fieldText(key)
+		if len(fieldNames) < 1024 {
+			fieldNames[key] = rendered
+		}
+		return rendered
+	}
 	for i, x := range all {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		fmt.Fprintf(w, "%s(%s):\n", x.Collection, fieldText(x.IDField))
+		fmt.Fprintf(w, "%s(%s):\n", x.Collection, renderField(x.IDField))
 		for _, row := range x.Records {
 			keys = append(keys[:0], x.IDField)
 			for k := range row {
@@ -129,15 +130,21 @@ func writeCatalog(out io.Writer, all []Input) error {
 			sort.Strings(keys[1:])
 			w.WriteString("  -\n")
 			for _, k := range keys {
-				v, e := notation(row[k])
-				if e != nil {
-					return e
+				raw := row[k]
+				v := ""
+				if k != x.IDField {
+					v = byRaw[string(raw)]
 				}
-				if k != x.IDField && dict.render[v] != "" {
-					v = dict.render[v]
+				if v == "" {
+					var err error
+					v, err = notation(raw)
+					if err != nil {
+						return err
+					}
 				}
+
 				w.WriteString("    ")
-				w.WriteString(fieldText(k))
+				w.WriteString(renderField(k))
 				w.WriteString(": ")
 				w.WriteString(v)
 				w.WriteByte('\n')

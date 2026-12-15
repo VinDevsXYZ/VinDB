@@ -16,6 +16,10 @@ type dictionary struct {
 // Profit is calculated against the literal payload and includes the anchor,
 // delta wrappers, patch objects, and the dictionary definition.
 func makeDictionary(count map[string]int) dictionary {
+	return makeBoundedTextDictionary(count, -1)
+}
+
+func makeBoundedTextDictionary(count map[string]int, limit int) dictionary {
 	d := dictionary{render: map[string]string{}}
 	exact := []string{}
 	for t, n := range count {
@@ -41,10 +45,23 @@ func makeDictionary(count map[string]int) dictionary {
 		score   int
 	}
 	groups := map[string]map[string]string{}
+	candidates := make([]string, 0)
 	for t := range count {
-		if d.render[t] != "" || len(t) < 28 || len(t) > 1024 || t[0] != '{' {
-			continue
+		if d.render[t] == "" && len(t) >= 28 && len(t) <= 1024 && t[0] == '{' {
+			candidates = append(candidates, t)
 		}
+	}
+	if limit >= 0 && len(candidates) > limit {
+		sort.Slice(candidates, func(i, j int) bool {
+			a, b := candidates[i], candidates[j]
+			if count[a] == count[b] {
+				return a < b
+			}
+			return count[a] > count[b]
+		})
+		candidates = candidates[:limit]
+	}
+	for _, t := range candidates {
 		b, e := decode(t)
 		if e != nil {
 			continue
