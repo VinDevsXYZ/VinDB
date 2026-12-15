@@ -414,6 +414,9 @@ export const packPagedVDON = (source: string, destination: string, binary?: stri
 /** Compile a JSON catalog directly, without writing or reading VDON text. */
 export const packPagedJSON = (source: string, destination: string, binary?: string) =>
     command(["pack-json-paged", resolve(source), resolve(destination)], undefined, binary);
+/** Compile an opt-in P4 snapshot with an authenticated dictionary jump table. */
+export const packIndexedVDON = (source: string, destination: string, binary?: string) =>
+    command(["pack-indexed", resolve(source), resolve(destination)], undefined, binary);
 /** Opt-in page compression. Output is new and directly queryable; source is untouched. */
 export const compressPagedVDON = (source: string, destination: string, binary?: string) =>
     command(["compress-paged", resolve(source), resolve(destination)], undefined, binary);

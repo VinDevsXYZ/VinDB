@@ -207,6 +207,10 @@ func encodePackedPaged(all []Input) ([]byte, error) {
 }
 
 func encodePackedVersion(all []Input, paged bool) ([]byte, error) {
+	return encodePackedWithWrapper(all, paged, wrapPaged)
+}
+
+func encodePackedWithWrapper(all []Input, paged bool, wrap func([]byte, []uint32) ([]byte, error)) ([]byte, error) {
 	if len(all) < 1 || len(all) > 128 {
 		return nil, fmt.Errorf("expected 1 to 128 packed collections")
 	}
@@ -378,7 +382,7 @@ func encodePackedVersion(all []Input, paged bool) ([]byte, error) {
 		}
 	}
 	if paged {
-		return wrapPaged(b, fences)
+		return wrap(b, fences)
 	}
 	if len(b) > packLimit-sha256.Size {
 		return nil, fmt.Errorf("packed snapshot exceeds 256 MiB")
@@ -632,12 +636,15 @@ func decodePacked(data []byte) ([]Input, error) {
 func walkPacked(data []byte, collect bool) ([]Input, error) {
 	var body, fences []byte
 	compressed := len(data) >= 8 && string(data[:8]) == packCompressedMagic
-	paged := compressed || (len(data) >= 8 && string(data[:8]) == packPagedMagic)
+	indexed := len(data) >= 8 && string(data[:8]) == packJumpMagic
+	paged := compressed || indexed || (len(data) >= 8 && string(data[:8]) == packPagedMagic)
 	width := packEntry
 	if paged {
 		var err error
 		if compressed {
 			body, fences, err = unwrapCompressedPaged(data)
+		} else if indexed {
+			body, fences, err = unwrapJumpPaged(data)
 		} else {
 			body, fences, err = unwrapPaged(data)
 		}
@@ -647,7 +654,7 @@ func walkPacked(data []byte, collect bool) ([]Input, error) {
 		width = packPagedEntry
 	} else {
 		if len(data) < 16+sha256.Size || len(data) > packLimit || string(data[:8]) != packMagic {
-			return nil, fmt.Errorf("invalid VINDBP1, VINDBP2 or VINDBP3 snapshot")
+			return nil, fmt.Errorf("invalid VINDBP1/P2/P3/P4 snapshot")
 		}
 		signed := data[:len(data)-sha256.Size]
 		sum := sha256.Sum256(signed)
@@ -821,7 +828,7 @@ func walkPacked(data []byte, collect bool) ([]Input, error) {
 
 func packedCommand(args []string, out io.Writer) error {
 	if (args[0] == "verify-packed" && len(args) != 2) || (args[0] != "verify-packed" && len(args) != 3) {
-		return fmt.Errorf("usage: vindb pack|pack-paged|pack-json-paged|compress-paged|expand-paged|unpack INPUT NEW_FILE, or verify-packed FILE")
+		return fmt.Errorf("usage: vindb pack|pack-paged|pack-json-paged|pack-indexed|compress-paged|expand-paged|unpack INPUT NEW_FILE, or verify-packed FILE")
 	}
 	src, e := os.OpenFile(args[1], os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
@@ -842,7 +849,7 @@ func packedCommand(args []string, out io.Writer) error {
 	if len(data) > packLimit || int64(len(data)) != st.Size() {
 		return fmt.Errorf("source changed or too large")
 	}
-	if args[0] == "pack" || args[0] == "pack-paged" || args[0] == "pack-json-paged" || args[0] == "compress-paged" || args[0] == "expand-paged" {
+	if args[0] == "pack" || args[0] == "pack-paged" || args[0] == "pack-json-paged" || args[0] == "pack-indexed" || args[0] == "compress-paged" || args[0] == "expand-paged" {
 		var encoded []byte
 		if args[0] == "compress-paged" {
 			encoded, e = compressPaged(data)
@@ -868,7 +875,14 @@ func packedCommand(args []string, out io.Writer) error {
 			if e != nil {
 				return e
 			}
-			encoded, e = encodePackedVersion(catalog, args[0] != "pack")
+			if e != nil {
+				return e
+			}
+			if args[0] == "pack-indexed" {
+				encoded, e = encodePackedWithWrapper(catalog, true, wrapJumpPaged)
+			} else {
+				encoded, e = encodePackedVersion(catalog, args[0] != "pack")
+			}
 		}
 		if e != nil {
 			return e

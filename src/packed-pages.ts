@@ -1,4 +1,4 @@
-// VINDBP2/P3 manifest and immutable, verified page cache. No file handles
+// VINDBP2/P3/P4 manifest and immutable, verified page cache. No file handles
 // are shared across opens. P3 changes on-disk page representation only.
 import { hash } from "node:crypto";
 import { constants, openSync, closeSync, readSync, fstatSync } from "node:fs";
@@ -11,29 +11,42 @@ export const BLOCK = 256;
 export const MAGIC = "VINDBP2\n";
 const COMPRESSED = "VINDBP3\n";
 const HEADER = 16;
+const INDEXED_HEADER = 24;
+const INDEXED = "VINDBP4\n";
+export const JUMP = 64;
 const DIGEST = 32;
 const DICTIONARY_WINDOW_PAGES = 8;
-export const isPagedMagic = (magic: string) => magic === MAGIC || magic === COMPRESSED;
+export const isPagedMagic = (magic: string) => magic === MAGIC || magic === COMPRESSED || magic === INDEXED;
 
 export function fail(reason: string): never { throw Error("Invalid packed VinDB: " + reason); }
 
 function layout(header: Buffer, size: number) {
     const magic = header.toString("latin1", 0, 8);
     if (header.length < HEADER || size > LIMIT || !isPagedMagic(magic))
-        fail("expected a VINDBP2/P3 snapshot; use pack-paged to compile one");
-    const compressed = magic === COMPRESSED;
+        fail("expected a VINDBP2/P3/P4 snapshot; use pack-paged to compile one");
+    const compressed = magic === COMPRESSED, indexed = magic === INDEXED;
+    const headerBytes = indexed ? INDEXED_HEADER : HEADER;
+    if (header.length < headerBytes) fail("short indexed header");
+    const anchors = indexed ? header.readUInt32LE(16) : 0;
+    const dictionaryEnd = indexed ? header.readUInt32LE(20) : 0;
+    if (anchors > MAX_ROWS) fail("too many dictionary anchors");
+    const jumps = indexed ? Math.ceil(anchors / JUMP) : 0;
     const bodyBytes = header.readUInt32LE(8), fences = header.readUInt32LE(12);
     if (bodyBytes < 8 || bodyBytes > LIMIT || fences > Math.ceil(MAX_ROWS / BLOCK) + 128)
         fail("invalid manifest counts");
     const totalPages = Math.ceil(bodyBytes / PAGE);
-    const indexStart = HEADER + totalPages * DIGEST;
+    if (indexed && (dictionaryEnd < 8 || dictionaryEnd > bodyBytes || !anchors && dictionaryEnd !== 8))
+        fail("invalid dictionary end");
+    const indexStart = headerBytes + totalPages * DIGEST;
     const fenceStart = indexStart + (compressed ? totalPages * 4 : 0);
-    const manifestBytes = fenceStart + fences * 4 + DIGEST;
-    const expandedSize = indexStart + fences*4 + DIGEST + bodyBytes;
+    const fenceEnd = fenceStart + fences * 4;
+    const manifestBytes = fenceEnd + jumps * 4 + DIGEST;
+    const expandedSize = indexStart + fences*4 + jumps*4 + DIGEST + bodyBytes;
     if (!compressed && expandedSize !== size || compressed &&
             (manifestBytes > size || size >= expandedSize || expandedSize > LIMIT))
         fail("invalid manifest size");
-    return { bodyBytes, totalPages, indexStart, fenceStart, manifestBytes, compressed, size };
+    return { bodyBytes, totalPages, indexStart, fenceStart, fenceEnd, manifestBytes, headerBytes,
+        compressed, size, anchors, dictionaryEnd, jumps, indexed };
 }
 
 function verifyManifest(bytes: Buffer, info: ReturnType<typeof layout>) {
@@ -71,23 +84,49 @@ function verifyManifest(bytes: Buffer, info: ReturnType<typeof layout>) {
                 page = result.buffer;
             } catch { fail("page " + i + " invalid compressed data"); }
         }
-        const pos = HEADER + i * DIGEST;
+        const pos = info.headerBytes + i * DIGEST;
         if (!hash("sha256", page, "buffer").equals(bytes.subarray(pos, pos + DIGEST)))
             fail("page " + i + " checksum mismatch");
         return page;
     }
-    return { fences: bytes.subarray(info.fenceStart, end), diskRange, verifyPage };
+    const jumpTable = info.indexed ? bytes.subarray(info.fenceEnd,end) : undefined;
+    if (jumpTable) {
+        let start = 8;
+        for (let i=0;i<info.jumps;i++) {
+            if (jumpTable.readUInt32LE(i*4)!==start) fail("bad dictionary jump");
+            const next = i+1===info.jumps ? info.dictionaryEnd : jumpTable.readUInt32LE((i+1)*4);
+            const count = Math.min(JUMP,info.anchors-i*JUMP);
+            const delta = next-start;
+            if (delta < count*5 || delta > count*1028 || next > info.dictionaryEnd)
+                fail("invalid dictionary jump range");
+            start = next;
+        }
+    }
+    return { fences: bytes.subarray(info.fenceStart, info.fenceEnd), diskRange, verifyPage,
+        dictionary: jumpTable ? { count:info.anchors,end:info.dictionaryEnd,starts:jumpTable } : undefined };
 }
 
 /** Default readers still verify the entire file, including untouched pages. */
 export function verifyPages(data: Buffer) {
     const info = layout(data, data.length);
-    const { fences, diskRange, verifyPage } = verifyManifest(data, info);
+    const { fences, diskRange, verifyPage, dictionary } = verifyManifest(data, info);
     const body = info.compressed ? Buffer.allocUnsafeSlow(info.bodyBytes) : data.subarray(info.manifestBytes);
     for (let i = 0; i < info.totalPages; i++) {
         const {position,length} = diskRange(i);
         const page = verifyPage(i, data.subarray(position,position+length));
         if (info.compressed) page.copy(body,i*PAGE);
+    }
+    if (dictionary) {
+        if (body.readUInt32LE(4) !== dictionary.count) fail("mismatched dictionary count");
+        let pos = 8;
+        for (let i=0; i<dictionary.count; i++) {
+            if (i%JUMP===0 && pos!==dictionary.starts.readUInt32LE(i/JUMP*4)) fail("invalid dictionary jump address");
+            if (pos+4>dictionary.end) fail("truncated dictionary jump block");
+            const size=body.readUInt32LE(pos);
+            if (!size || size>1024) fail("invalid dictionary jump entry");
+            pos+=4+size;
+        }
+        if (pos!==dictionary.end) fail("invalid dictionary end");
     }
     return { fences, body };
 }
@@ -109,13 +148,13 @@ export function openPages(path: string, dictionaryReadAhead = false) {
         if (!st.isFile() || st.size > LIMIT) fail("expected a regular file up to 256 MiB");
         let readCalls = 0, bytesRead = 0;
         const countRead = (n: number) => { readCalls++; bytesRead += n; };
-        const header = Buffer.allocUnsafe(HEADER);
+        const header = Buffer.allocUnsafe(INDEXED_HEADER);
         readAt(fd, header, 0, 0, countRead);
         const info = layout(header, st.size);
         const manifest = Buffer.allocUnsafeSlow(info.manifestBytes);
         header.copy(manifest);
-        readAt(fd, manifest, 0, HEADER, countRead);
-        const { fences, diskRange, verifyPage } = verifyManifest(manifest, info);
+        readAt(fd, manifest, 0, header.length, countRead);
+        const { fences, diskRange, verifyPage, dictionary } = verifyManifest(manifest, info);
         const cache = new Array<Buffer>(info.totalPages);
         let closed = false, verifiedPages = 0, inDictionary = false;
         let speculative: { start: number; bytes: Buffer } | undefined;
@@ -159,7 +198,7 @@ export function openPages(path: string, dictionaryReadAhead = false) {
             return b;
         }
         return {
-            fences, size: info.bodyBytes, page,
+            fences, dictionary, size: info.bodyBytes, page,
             dictionaryPhase(active: boolean) {
                 inDictionary = active;
                 if (!active) speculative = undefined;
