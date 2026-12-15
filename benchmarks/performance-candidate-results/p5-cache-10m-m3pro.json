@@ -1,0 +1,61 @@
+{
+  "cpu": "Apple M3 Pro",
+  "engineCommit": "ee98994560105abfc17da30c3c0c032cbe36dd14",
+  "node": "v25.2.1",
+  "platform": "darwin",
+  "arch": "arm64",
+  "goThreads": "2",
+  "bytes": 190901185,
+  "collections": 1,
+  "records": 10000000,
+  "segments": 16,
+  "compileMs": 30219.336875,
+  "externalVerifyMs": 3732.962291,
+  "osCache": "warm after full verification; each lane reopens its own reader",
+  "queryRuns": [
+    {
+      "trial": 0,
+      "cache": 8,
+      "firstMs": 2.164625,
+      "p50Us": 58,
+      "p95Us": 91.75,
+      "p99Us": 194.208,
+      "checksum": 10022788163,
+      "segmentOpens": 10084,
+      "cachedSegments": 8
+    },
+    {
+      "trial": 0,
+      "cache": 16,
+      "firstMs": 2.328542,
+      "p50Us": 14.875,
+      "p95Us": 22.709,
+      "p99Us": 35.292,
+      "checksum": 10022788163,
+      "segmentOpens": 16,
+      "cachedSegments": 16
+    },
+    {
+      "trial": 1,
+      "cache": 16,
+      "firstMs": 0.28925,
+      "p50Us": 14.541,
+      "p95Us": 21.792,
+      "p99Us": 26.625,
+      "checksum": 10022788163,
+      "segmentOpens": 16,
+      "cachedSegments": 16
+    },
+    {
+      "trial": 1,
+      "cache": 8,
+      "firstMs": 0.36975,
+      "p50Us": 54.125,
+      "p95Us": 69.459,
+      "p99Us": 86.917,
+      "checksum": 10022788163,
+      "segmentOpens": 10084,
+      "cachedSegments": 8
+    }
+  ]
+}

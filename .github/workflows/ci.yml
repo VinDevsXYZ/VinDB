@@ -18,3 +18,5 @@ jobs:
       - run: cd engine && go test ./...
       - run: npm run build:engine
       - run: npm test
+        env:
+          VINDB_LARGE_SCALE: "1"
