@@ -28,3 +28,22 @@ Each generation currently contains one UTF-8 data file and a small, checksummed 
 ## Baseline measurement
 
 A local macOS arm64 run with 54,888 synthetic documents measured 2.80 ms median and 3.87 ms p99 (30 starts) from TypeScript starting Go to the first ID lookup. With the same inputs the earlier full-index-load prototype measured 65.44 ms median. OS file caches were not flushed. Data and index together were 7.55 MB versus 10.58 MB for compact uncompressed JSON alone. This is not a comparison to MongoDB or production data.
+
+## Positional catalogs
+
+Use positional rows when many records share the same fields. The layout appears once, directly below the collection header:
+
+```vdon
+Tickets(id):
+  @columns(id,state,owner,closed)
+  (101,'open','Amira')
+  (102,'closed',~,None)
+```
+
+A `~` in the middle means the field is absent. `None` is an explicit null. Omit trailing absent fields. The ID is always first and cannot be missing. Nest arrays and objects normally, or use existing footnotes (`^2`) inside a cell. A collection uses either positional rows or traditional named rows, not both. Both collection styles may occur in one catalog.
+
+Generate this representation explicitly with `formatVDONPositionalCatalog(input)` or `bin/vindb encode-catalog-positional < data.json` (a JSON array of catalog collections). Existing format calls keep writing the original syntax. The current decoder, interpreter, and packer read both; older engines do not read positional layouts.
+
+The new writer orders common fields before sparse ones, preserves numeric tokens, scans literals directly, and caps the exact-repeat candidate table. It writes a reference only when that reference and its definition save bytes. It is not a global optimum search or a different compiled file format. The reader still returns documents for APIs that request them.
+
+Reproduce the four 100,000-row JSON comparisons from `engine` with `GOMAXPROCS=2 VINDB_POSITIONAL_MATRIX=1 go test -run '^TestPositionalMatrix$' -v -count=1`. The fixtures include shared objects, unique nested data, sparse fields, and exact large numbers. Use the matrix for individual results rather than assuming all catalogs are faster or smaller.
