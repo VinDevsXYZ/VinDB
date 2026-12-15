@@ -367,8 +367,52 @@ async function main() {
     } finally { rmSync(dir,{recursive:true,force:true}); }
 }
 
+// This keeps the snapshot, codec and public TypeScript transport fixed.
+async function cachePair(fixedPath:string,tunedPath:string,rowArg="12288",pairArg="3",only?:string) {
+    const count=Number(rowArg), pairs=Number(pairArg);
+    assert.ok(fixedPath&&tunedPath&&Number.isInteger(count)&&count>=2048&&count<=50_000&&
+        Number.isInteger(pairs)&&pairs>=2&&pairs<=7&&(!only||fixtureKinds.some(k=>k===only)),
+        "usage: --cache-pair FIXED_REPO TUNED_REPO [rows=12288] [pairs=3] [fixture]");
+    const dirs={fixed:resolve(fixedPath),tuned:resolve(tunedPath)};
+    const lanes={fixed:await patternLane(dirs.fixed),tuned:await patternLane(dirs.tuned)};
+    const dir=mkdtempSync(join(tmpdir(),"ordered-leaf-cache-pair-"));
+    try {
+        const workloads=[];
+        for (const kind of fixtureKinds) {
+            if (only&&kind!==only) continue;
+            const rows=makeRows(kind,count);
+            const source=join(dir,kind+".jsonl"), file=join(dir,kind+".vindb");
+            writeFileSync(source,rows.map(row=>JSON.stringify(row)).join("\n")+"\n",{flag:"wx"});
+            const snapshot=await lanes.fixed.pack(source,file);
+            assert.equal(snapshot.records,count);
+            assert.deepEqual(await lanes.fixed.verify(file),snapshot);
+            assert.deepEqual(await lanes.tuned.verify(file),snapshot);
+            const sha256=hash("sha256",readFileSync(file),"hex");
+            const ids=idsFor(rows,2048), expected=new Map(rows.map(row=>[row.id as ID,row]));
+            const trials=[];
+            for (let i=0;i<pairs;i++) {
+                const order=i%2===0 ? (["fixed","tuned"] as const) : (["tuned","fixed"] as const);
+                for (const which of order) {
+                    const lane=lanes[which];
+                    trials.push({lane:which,trial:i,warmRow:await warm(lane,file,ids,expected,undefined),
+                        warmField:await warm(lane,file,ids,expected,"sample")});
+                }
+            }
+            assert.equal(hash("sha256",readFileSync(file),"hex"),sha256);
+            workloads.push({kind,snapshot,fileSHA256:sha256,trials});
+        }
+        console.log(JSON.stringify({
+            fixed:(await run("git",["-C",dirs.fixed,"rev-parse","HEAD"])).stdout.trim(),
+            tuned:(await run("git",["-C",dirs.tuned,"rev-parse","HEAD"])).stdout.trim(),
+            node:process.version,platform:platform(),kernel:release(),arch:arch(),cpu:cpus()[0]?.model,
+            transport:lanes.tuned.transport,phase:"paired fresh handles, warm OS cache and identical warmup; same file",
+            goThreads:process.env.GOMAXPROCS??null,workloads,
+        },null,2));
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+}
 const args=process.argv.slice(2);
 if (args[0]==="--worker") await worker(args[1],args[2],args[3],args[4],args[5]);
+else if (args[0]==="--cache-pair") await cachePair(args[1],args[2],args[3],args[4],args[5]);
 else if (args[0]==="--smoke" && args.length===3) {
     const dir=mkdtempSync(join(tmpdir(),"ordered-leaf-smoke-"));
     try { console.log(JSON.stringify(await smokeCLI(resolve(args[2]),dir,await legacyLane(resolve(args[1]))))); }
