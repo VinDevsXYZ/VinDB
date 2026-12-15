@@ -217,6 +217,22 @@ bin/vindb journal-catalog-listen ./shop.vj /tmp/vindb-demo/c
 
 Use `connectCatalogJournal("/tmp/vindb-demo/c")` with the same TypeScript API. It accepts up to 32 local client connections and serializes commits. The socket is for trusted clients running as the owner user, not a network or multi-tenant interface. Run under a supervisor if you want restart on process failure. After a hard kill, remove a stale socket only after confirming that its owner has stopped. If storage returns an uncertain write outcome, the owner stops accepting operations; stop it, reopen and check the committed revision before retrying.
 
+### Reconcile an uncertain catalog commit
+
+A lost reply does not tell you whether a transaction ran. Include a unique
+operation ID in a separate collection in the same transaction as the changes.
+After an uncertain reply, reopen the journal and read the marker and affected
+records together with `getMany()`. If the marker is present, check that its
+contents match the original request. If it is absent, recompute against the
+current revision before retrying. This is an application pattern, not automatic
+deduplication.
+
+Run `node --test tests/catalog-recovery.test.ts` after building the engine.
+For both J6 and J7, the drill kills the owner before dispatch or after the
+native reply but before delivery. It checks all three collections and their
+indexes, rejects stale and damaged backups, and restores to a fresh local
+directory. This simulates process loss, not a power cut or a host failover.
+
 ### Move a verified copy to another host
 
 `db.backup(freshPath)` returns `{revision, sha256, bytes}`. It writes and verifies a complete, committed copy, never overwrites a destination, and pauses operations on this owner while copying. Copy the backup off-host and retain its trusted receipt separately. On the replacement host, call `restoreCatalogJournal(backup, freshPath, receipt.sha256)` or `bin/vindb journal-catalog-restore BACKUP FRESH_PATH SHA256`. It verifies the exact digest and replays the copy before publishing it. Check the returned revision against the trusted receipt.
