@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { formatVDONPositionalCatalog, openPagedSync, openPacked, openPackedBytes, packVDON, packPagedVDON, packPagedJSON, parseVDONCatalog, unpackVDON, verifyPacked, protectFile, recoverFile } from "../src/api.ts";
+import { packIndexedJSON, formatVDONPositionalCatalog, openPagedSync, openPacked, openPackedBytes, packVDON, packPagedVDON, packPagedJSON, parseVDONCatalog, unpackVDON, verifyPacked, protectFile, recoverFile } from "../src/api.ts";
 
 async function fixture(fn:(dir:string)=>Promise<void>){
     const root=await mkdtemp(join(tmpdir(),"vindb-packed-"));
@@ -191,4 +191,24 @@ test("direct JSON-to-P2 compilation preserves contents and exact input spellings
     await writeFile(json,'[{"collection":"Duplicate","idField":"id","records":[{"id":1},{"id":1}]}]');
     await assert.rejects(packPagedJSON(json,bad),/duplicate record ID/);
     await assert.rejects(stat(bad),/ENOENT/);
+}));
+
+
+test("direct JSON compiler publishes verified opt-in P4 without intermediate text",()=>fixture(async root=>{
+    const data=[
+        {collection:"Points",idField:"id",records:[
+            {id:7, payload:"long shared payload",value:[null,1]},
+            {id:"7",payload:"long shared payload",value:{"nested":false}},
+        ]},
+    ];
+    const json=join(root,"input.json"),snapshot=join(root,"index.vindb");
+    await writeFile(json,JSON.stringify(data));
+    await packIndexedJSON(json,snapshot);
+    assert.equal((await readFile(snapshot)).subarray(0,8).toString(),"VINDBP4\n");
+    assert.equal((await verifyPacked(snapshot)).records,2);
+    const view=openPagedSync(snapshot);
+    try {
+        assert.deepEqual(view.collection("Points").findMany(["7",7,"missing"]),[data[0].records[1],data[0].records[0],null]);
+    } finally { view.close(); }
+    await assert.rejects(packIndexedJSON(json,snapshot),/file exists/);
 }));

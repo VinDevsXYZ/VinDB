@@ -828,7 +828,7 @@ func walkPacked(data []byte, collect bool) ([]Input, error) {
 
 func packedCommand(args []string, out io.Writer) error {
 	if (args[0] == "verify-packed" && len(args) != 2) || (args[0] != "verify-packed" && len(args) != 3) {
-		return fmt.Errorf("usage: vindb pack|pack-paged|pack-json-paged|pack-indexed|compress-paged|expand-paged|unpack INPUT NEW_FILE, or verify-packed FILE")
+		return fmt.Errorf("usage: vindb pack|pack-paged|pack-json-paged|pack-indexed|pack-json-indexed|compress-paged|expand-paged|unpack INPUT NEW_FILE, or verify-packed FILE")
 	}
 	src, e := os.OpenFile(args[1], os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
@@ -849,7 +849,7 @@ func packedCommand(args []string, out io.Writer) error {
 	if len(data) > packLimit || int64(len(data)) != st.Size() {
 		return fmt.Errorf("source changed or too large")
 	}
-	if args[0] == "pack" || args[0] == "pack-paged" || args[0] == "pack-json-paged" || args[0] == "pack-indexed" || args[0] == "compress-paged" || args[0] == "expand-paged" {
+	if args[0] == "pack" || args[0] == "pack-paged" || args[0] == "pack-json-paged" || args[0] == "pack-indexed" || args[0] == "pack-json-indexed" || args[0] == "compress-paged" || args[0] == "expand-paged" {
 		var encoded []byte
 		if args[0] == "compress-paged" {
 			encoded, e = compressPaged(data)
@@ -857,7 +857,7 @@ func packedCommand(args []string, out io.Writer) error {
 			encoded, e = decompressPaged(data)
 		} else {
 			var catalog []Input
-			if args[0] == "pack-json-paged" {
+			if args[0] == "pack-json-paged" || args[0] == "pack-json-indexed" {
 				if !utf8.Valid(data) {
 					return fmt.Errorf("invalid UTF-8")
 				}
@@ -878,7 +878,7 @@ func packedCommand(args []string, out io.Writer) error {
 			if e != nil {
 				return e
 			}
-			if args[0] == "pack-indexed" {
+			if args[0] == "pack-indexed" || args[0] == "pack-json-indexed" {
 				encoded, e = encodePackedWithWrapper(catalog, true, wrapJumpPaged)
 			} else {
 				encoded, e = encodePackedVersion(catalog, args[0] != "pack")
