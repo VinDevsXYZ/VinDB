@@ -282,7 +282,7 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
                     if (j && fences[j] < fences[j - 1]) fail("unordered index directory");
                 }
             }
-            if (sparse?.bounded) table.recent = new SegmentSlots<DataView>(blocks, 128);
+            if (sparse?.bounded) table.recent = new SegmentSlots<DataView>(blocks, 128, sparse.compactSlots);
             else if (sparse) table.blocks = new Array<DataView>(blocks);
         }
         tables.set(name, table);
@@ -599,7 +599,9 @@ export function openLargePagedSync(path: string, options?: { segmentCache?: numb
                 usedBytes += next;
             }
         }
-        const pages = openVerifiedPages(fd,meta);
+        // All-fit readers keep direct slots from the first access. Compact
+        // startup only pays for itself if readers can actually be evicted.
+        const pages = openVerifiedPages(fd,meta,false,undefined,false,pinManifests);
         try { return makePacked(Buffer.alloc(0),pages); }
         catch (e) { pages.close(); throw e; }
     });

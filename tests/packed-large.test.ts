@@ -273,8 +273,8 @@ test("large segment accepts equal block fences for colliding IDs, rejects reorde
 });
 
 test("short-lived segment slots promote without dropping hits or changing FIFO limits",()=>{
-    for(const limit of [96,128] as const){
-        const cache=new SegmentSlots<number>(8192,limit);
+    for(const compact of [true,false])for(const limit of [96,128] as const){
+        const cache=new SegmentSlots<number>(8192,limit,compact);
         const keys=Array.from({length:limit+3},(_,i)=>i*61%8192);
         for(const [i,key] of keys.entries()){
             assert.equal(cache.get(key),undefined);

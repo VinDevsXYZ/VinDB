@@ -197,13 +197,15 @@ export function openPagesAt(fd: number, size: number, start: number, dictionaryR
 // direct lookups without changing admission order or the FIFO limit.
 export class SegmentSlots<T> {
     private keys: number[] = [];
-    private values: T[] = [];
-    private direct = false;
+    private values: T[];
+    private direct: boolean;
     private readonly size: number;
     private readonly limit: number;
-    constructor(size: number, limit: 96 | 128) {
+    constructor(size: number, limit: 96 | 128, compact: boolean) {
         this.size = size;
         this.limit = limit;
+        this.direct = !compact;
+        this.values = compact ? [] : new Array<T>(size);
     }
     get(key: number): T | undefined {
         if (this.direct) return this.values[key];
@@ -229,13 +231,13 @@ export class SegmentSlots<T> {
 }
 
 export function openVerifiedPages(fd: number, metadata: PagesMetadata, dictionaryReadAhead = false,
-                                  dispose: () => void = () => {}, includeManifestReads = false) {
+                                  dispose: () => void = () => {}, includeManifestReads = false, compactSlots = false) {
     const {info, bounded, start, verified: {fences, diskRange, verifyPage, dictionary}} = metadata;
     let readCalls = includeManifestReads ? metadata.readCalls : 0;
     let bytesRead = includeManifestReads ? metadata.bytesRead : 0;
     const countRead = (n: number) => { readCalls++; bytesRead += n; };
     const cache = bounded ? undefined : new Array<Buffer>(info.totalPages);
-    const recent = bounded ? new SegmentSlots<Buffer>(info.totalPages, 96) : undefined;
+    const recent = bounded ? new SegmentSlots<Buffer>(info.totalPages, 96, compactSlots) : undefined;
     let closed = false, verifiedPages = 0, inDictionary = false;
     let speculative: { start: number; bytes: Buffer } | undefined;
     // Only use read-ahead while walking a known sequential dictionary.
@@ -280,7 +282,7 @@ export function openVerifiedPages(fd: number, metadata: PagesMetadata, dictionar
         return b;
     }
     return {
-        fences, dictionary, size: info.bodyBytes, page, bounded, segmentFences: metadata.segmentFences,
+        fences, dictionary, size: info.bodyBytes, page, bounded, compactSlots, segmentFences: metadata.segmentFences,
         dictionaryPhase(active: boolean) {
             inDictionary = active;
             if (!active) speculative = undefined;
