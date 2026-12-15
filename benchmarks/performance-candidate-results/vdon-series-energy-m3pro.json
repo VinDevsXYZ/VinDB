@@ -1,0 +1,147 @@
+{
+  "source": "https://doi.org/10.24432/C5VC8G",
+  "sourceSha256": "2820bf712ad0275cb18b85a05250926100d8e65ebb9f4d2d016ca91ea152a25d",
+  "engineCommit": "1975380",
+  "hardware": "Apple M3 Pro",
+  "note": "Four trials alternate encoding order; subprocess and output transfer included, exact-token check excluded.",
+  "fixtures": [
+    {
+      "collection": "Energy",
+      "records": 19735,
+      "jsonBytes": 14911850,
+      "exactNumericTokens": true,
+      "distinctFallbackHashes": 1,
+      "results": {
+        "encode-catalog-positional": [
+          {
+            "bytes": 6601042,
+            "sha256": "2df343d391841d4558102b7d5bfd64e53b12a399a06cd769a8b828be44248fd0",
+            "runs": 0,
+            "encodeMs": 592.5101251341403,
+            "decodeMs": 213.56995799578726
+          },
+          {
+            "bytes": 6601042,
+            "sha256": "2df343d391841d4558102b7d5bfd64e53b12a399a06cd769a8b828be44248fd0",
+            "runs": 0,
+            "encodeMs": 267.7897089160979,
+            "decodeMs": 220.26550001464784
+          },
+          {
+            "bytes": 6601042,
+            "sha256": "2df343d391841d4558102b7d5bfd64e53b12a399a06cd769a8b828be44248fd0",
+            "runs": 0,
+            "encodeMs": 265.2100829873234,
+            "decodeMs": 214.2571669537574
+          },
+          {
+            "bytes": 6601042,
+            "sha256": "2df343d391841d4558102b7d5bfd64e53b12a399a06cd769a8b828be44248fd0",
+            "runs": 0,
+            "encodeMs": 264.11504088900983,
+            "decodeMs": 213.6086670216173
+          }
+        ],
+        "encode-catalog-series": [
+          {
+            "bytes": 6601042,
+            "sha256": "2df343d391841d4558102b7d5bfd64e53b12a399a06cd769a8b828be44248fd0",
+            "runs": 0,
+            "encodeMs": 249.44445909932256,
+            "decodeMs": 195.91945898719132
+          },
+          {
+            "bytes": 6601042,
+            "sha256": "2df343d391841d4558102b7d5bfd64e53b12a399a06cd769a8b828be44248fd0",
+            "runs": 0,
+            "encodeMs": 251.1003331746906,
+            "decodeMs": 208.92370818182826
+          },
+          {
+            "bytes": 6601042,
+            "sha256": "2df343d391841d4558102b7d5bfd64e53b12a399a06cd769a8b828be44248fd0",
+            "runs": 0,
+            "encodeMs": 265.4268329497427,
+            "decodeMs": 213.4785419330001
+          },
+          {
+            "bytes": 6601042,
+            "sha256": "2df343d391841d4558102b7d5bfd64e53b12a399a06cd769a8b828be44248fd0",
+            "runs": 0,
+            "encodeMs": 263.64358281716704,
+            "decodeMs": 211.4061249885708
+          }
+        ]
+      }
+    },
+    {
+      "collection": "Clock",
+      "records": 19735,
+      "jsonBytes": 493433,
+      "exactNumericTokens": true,
+      "distinctFallbackHashes": 0,
+      "results": {
+        "encode-catalog-positional": [
+          {
+            "bytes": 296065,
+            "sha256": "8a238631d67b5672686883417dac24e2a0dc195209ce1909d8b3da07a0749a57",
+            "runs": 0,
+            "encodeMs": 18.534124828875065,
+            "decodeMs": 17.761583207175136
+          },
+          {
+            "bytes": 296065,
+            "sha256": "8a238631d67b5672686883417dac24e2a0dc195209ce1909d8b3da07a0749a57",
+            "runs": 0,
+            "encodeMs": 18.29454116523266,
+            "decodeMs": 16.98341593146324
+          },
+          {
+            "bytes": 296065,
+            "sha256": "8a238631d67b5672686883417dac24e2a0dc195209ce1909d8b3da07a0749a57",
+            "runs": 0,
+            "encodeMs": 17.42191589437425,
+            "decodeMs": 17.70724984817207
+          },
+          {
+            "bytes": 296065,
+            "sha256": "8a238631d67b5672686883417dac24e2a0dc195209ce1909d8b3da07a0749a57",
+            "runs": 0,
+            "encodeMs": 17.29054097086191,
+            "decodeMs": 18.519500037655234
+          }
+        ],
+        "encode-catalog-series": [
+          {
+            "bytes": 739,
+            "sha256": "f5abed3f38b2eed219597c403c08fd2fdb79fa343e002104faf591dce2092fcf",
+            "runs": 20,
+            "encodeMs": 17.164207994937897,
+            "decodeMs": 14.936958905309439
+          },
+          {
+            "bytes": 739,
+            "sha256": "f5abed3f38b2eed219597c403c08fd2fdb79fa343e002104faf591dce2092fcf",
+            "runs": 20,
+            "encodeMs": 16.925666946917772,
+            "decodeMs": 14.971708878874779
+          },
+          {
+            "bytes": 739,
+            "sha256": "f5abed3f38b2eed219597c403c08fd2fdb79fa343e002104faf591dce2092fcf",
+            "runs": 20,
+            "encodeMs": 17.051416914910078,
+            "decodeMs": 14.68445803038776
+          },
+          {
+            "bytes": 739,
+            "sha256": "f5abed3f38b2eed219597c403c08fd2fdb79fa343e002104faf591dce2092fcf",
+            "runs": 20,
+            "encodeMs": 16.945250099524856,
+            "decodeMs": 14.467291068285704
+          }
+        ]
+      }
+    }
+  ]
+}
