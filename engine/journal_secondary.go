@@ -1,13 +1,17 @@
 package main
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -264,7 +268,7 @@ func (s secondarySpan) above(v orderedScalar) bool {
 
 // Stream a merge of verified immutable postings and the sorted live tail.
 // Any current tail entry hides the matching immutable ID, including tombstones.
-func (j *journal) walkSecondary(field string, s secondarySpan, desc bool, visit func(journalOrderedEntry) (bool, error)) error {
+func (j *journal) walkSecondary(field string, s secondarySpan, desc bool, after *journalOrderedEntry, visit func(journalOrderedEntry) (bool, error)) error {
 	if j.ordered.field != field {
 		t, e := secondaryEntries(j.rows, field)
 		if e != nil {
@@ -276,15 +280,23 @@ func (j *journal) walkSecondary(field string, s secondarySpan, desc bool, visit 
 		}
 		j.ordered = journalOrderedCache{field, entries}
 	}
+	// Inclusive range bounds apply to values; the resume bound applies to
+	// the full (value, ID) order and excludes the previous page's last row.
+	below := func(x journalOrderedEntry) bool {
+		return s.below(x.value) || (after != nil && !desc && compareEntry(x, *after) <= 0)
+	}
+	above := func(x journalOrderedEntry) bool {
+		return s.above(x.value) || (after != nil && desc && compareEntry(x, *after) >= 0)
+	}
 	t := j.ordered.entries
-	lo := sort.Search(len(t), func(i int) bool { return !s.below(t[i].value) })
-	hi := sort.Search(len(t), func(i int) bool { return s.above(t[i].value) })
+	lo := sort.Search(len(t), func(i int) bool { return !below(t[i]) })
+	hi := sort.Search(len(t), func(i int) bool { return above(t[i]) })
 	if lo > hi {
 		return nil
 	}
 	pages := j.paged.secondaryPages(field)
-	first := sort.Search(len(pages), func(i int) bool { return !s.below(pages[i].Last.entry().value) })
-	end := sort.Search(len(pages), func(i int) bool { return s.above(pages[i].First.entry().value) })
+	first := sort.Search(len(pages), func(i int) bool { return !below(pages[i].Last.entry()) })
+	end := sort.Search(len(pages), func(i int) bool { return above(pages[i].First.entry()) })
 	takeTail := func() journalOrderedEntry {
 		if desc {
 			hi--
@@ -324,16 +336,15 @@ func (j *journal) walkSecondary(field string, s secondarySpan, desc bool, visit 
 		if e != nil {
 			return e
 		}
-		for p := range entries {
+		start := sort.Search(len(entries), func(i int) bool { return !below(entries[i].entry) })
+		stop := sort.Search(len(entries), func(i int) bool { return above(entries[i].entry) })
+		for p := start; p < stop; p++ {
 			k := p
 			if desc {
-				k = len(entries) - 1 - p
+				k = stop - 1 - (p - start)
 			}
-			x := entries[k].entry
-			if !s.below(x.value) && !s.above(x.value) {
-				if more, e := baseEntry(x); e != nil || !more {
-					return e
-				}
+			if more, e := baseEntry(entries[k].entry); e != nil || !more {
+				return e
 			}
 		}
 	}
@@ -387,7 +398,7 @@ func (j *journal) pagedFind(field, key string, limit int) (map[string]any, error
 	value := orderedIndexKey(key)
 	rows := secondaryRows{records: make([]Record, 0, limit)}
 	total := 0
-	e := j.walkSecondary(field, secondarySpan{value, value, true, true}, false, func(k journalOrderedEntry) (bool, error) {
+	e := j.walkSecondary(field, secondarySpan{value, value, true, true}, false, nil, func(k journalOrderedEntry) (bool, error) {
 		total++
 		if len(rows.records) == limit {
 			return true, nil
@@ -400,35 +411,105 @@ func (j *journal) pagedFind(field, key string, limit int) (map[string]any, error
 	return map[string]any{"records": rows.records, "total": total, "revision": j.revision}, nil
 }
 
+// These tokens expire with the owner process or revision. Keep oversized keys
+// on the offset path rather than making the cursor or request grow unbounded.
+const pagedCursorKeyLimit = 1024
+
+func (j *journal) readPagedCursor(query []byte, after string) (int, *journalOrderedEntry, error) {
+	if len(after) <= base64.RawURLEncoding.EncodedLen(8+sha256.Size) {
+		pos, e := j.readRangeCursor(query, after)
+		return pos, nil, e
+	}
+	bad := fmt.Errorf("invalid or stale range cursor")
+	if len(after) > base64.RawURLEncoding.EncodedLen(9+pagedCursorKeyLimit+sha256.Size) || len(j.cursorKey) == 0 {
+		return 0, nil, bad
+	}
+	raw, e := base64.RawURLEncoding.Strict().DecodeString(after)
+	if e != nil || len(raw) <= 9+sha256.Size || raw[8] != 1 {
+		return 0, nil, bad
+	}
+	body, mac := raw[:len(raw)-sha256.Size], raw[len(raw)-sha256.Size:]
+	if !hmac.Equal(mac, j.cursorMAC(query, body)) {
+		return 0, nil, bad
+	}
+	pos := binary.BigEndian.Uint64(body[:8])
+	var k secondaryKey
+	if pos == 0 || int(pos) < 0 || uint64(int(pos)) != pos || strictJSON(body[9:], &k) != nil || !validSecondaryKey(k) {
+		return 0, nil, bad
+	}
+	entry := k.entry()
+	return int(pos), &entry, nil
+}
+
+func (j *journal) newPagedCursor(query []byte, pos int, entry journalOrderedEntry) (string, error) {
+	var key string
+	switch entry.value.kind {
+	case 1:
+		key = "null"
+	case 2:
+		key = strconv.FormatBool(entry.value.number != 0)
+	case 3:
+		key = "i:" + strconv.FormatInt(entry.value.number, 10)
+	case 4:
+		// Avoid serializing a large value only to discard it below.
+		if len(entry.value.text) > pagedCursorKeyLimit {
+			return j.newRangeCursor(query, pos)
+		}
+		data, e := json.Marshal(entry.value.text)
+		if e != nil {
+			return "", e
+		}
+		key = string(data)
+	}
+	if len(key)+len(entry.id) > pagedCursorKeyLimit {
+		return j.newRangeCursor(query, pos)
+	}
+	wire, e := json.Marshal(secondaryKey{Key: key, ID: entry.id})
+	if e != nil {
+		return "", e
+	}
+	if len(wire) > pagedCursorKeyLimit {
+		return j.newRangeCursor(query, pos)
+	}
+	raw := binary.BigEndian.AppendUint64(nil, uint64(pos))
+	return j.signRangeCursor(query, append(append(raw, 1), wire...))
+}
+
 func (j *journal) pagedRange(q *journalRange, span secondarySpan) (map[string]any, error) {
 	key := rangeCursorQuery(q)
-	offset, e := j.readRangeCursor(key, q.After)
+	offset, after, e := j.readPagedCursor(key, q.After)
 	if e != nil {
 		return nil, e
 	}
 	rows := secondaryRows{records: make([]Record, 0, q.Limit)}
+	skip := offset
+	if after != nil {
+		skip = 0
+	}
+	var last journalOrderedEntry
 	seen := 0
 	hasNext := false
-	e = j.walkSecondary(q.Field, span, q.Order == "desc", func(k journalOrderedEntry) (bool, error) {
+	e = j.walkSecondary(q.Field, span, q.Order == "desc", after, func(k journalOrderedEntry) (bool, error) {
 		seen++
-		if seen <= offset {
+		if seen <= skip {
 			return true, nil
 		}
 		if len(rows.records) == q.Limit {
 			hasNext = true
 			return false, nil
 		}
+		last = k
 		return true, rows.append(j, q.Field, k)
 	})
 	if e != nil {
 		return nil, e
 	}
-	if q.After != "" && seen <= offset {
+	if q.After != "" && seen <= skip {
 		return nil, fmt.Errorf("invalid or stale range cursor")
 	}
 	var next any
 	if hasNext {
-		next, e = j.newRangeCursor(key, offset+len(rows.records))
+		next, e = j.newPagedCursor(key, offset+len(rows.records), last)
 		if e != nil {
 			return nil, e
 		}

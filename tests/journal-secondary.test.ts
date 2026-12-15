@@ -143,3 +143,31 @@ test("J5 checks index pages and recovers an acknowledged edit across process dea
     await assert.rejects(openJournal(copy),/checksum/);
     assert.equal((await stat(copy)).size,clean.length+corrupt.length);
 }));
+
+test("J5 cursor resumes across oversized keys and cannot be reused by another owner",()=>fixture(async(_,plain,paged)=>{
+    let a=await openJournal(plain), b=await openJournal(paged);
+    const large="z".repeat(1500);
+    const more:JournalChange[]=[
+        {put:{id:"small-a",time:"Y"}}, {put:{id:large,time:"Y"}},
+        {put:{id:"large-value",time:large}}, {put:{id:"small-z",time:"z"}},
+    ];
+    let token:string;
+    try {
+        await a.commit(1,more); await b.commit(1,more);
+        await a.close(); await b.close();
+        a=await openJournal(plain); b=await openJournal(paged);
+        for(const order of ["asc","desc"] as const){
+            const q={order,gte:"20",limit:1};
+            assert.deepEqual(await pages(b,"time",q),await pages(a,"time",q));
+        }
+        token=(await b.range("time",{limit:4})).next!;
+        const invalid=token.slice(0,10)+(token[10]==="A"?"B":"A")+token.slice(11);
+        await assert.rejects(b.range("time",{after:invalid}),/cursor/);
+        const changedLimit=await b.range("time",{limit:7,after:token});
+        const reference=await b.range("time",{limit:11});
+        assert.deepEqual(changedLimit.records,reference.records.slice(4));
+    } finally { await a.close(); await b.close(); }
+    const reopened=await openJournal(paged);
+    try{ await assert.rejects(reopened.range("time",{after:token}),/cursor/); }
+    finally{ await reopened.close(); }
+}));

@@ -154,6 +154,10 @@ func (j *journal) readRangeCursor(query []byte, after string) (int, error) {
 }
 
 func (j *journal) newRangeCursor(query []byte, pos int) (string, error) {
+	return j.signRangeCursor(query, binary.BigEndian.AppendUint64(nil, uint64(pos)))
+}
+
+func (j *journal) signRangeCursor(query, raw []byte) (string, error) {
 	if len(j.cursorKey) == 0 {
 		j.cursorKey = make([]byte, 32)
 		if _, e := rand.Read(j.cursorKey); e != nil {
@@ -161,7 +165,6 @@ func (j *journal) newRangeCursor(query []byte, pos int) (string, error) {
 			return "", e
 		}
 	}
-	raw := binary.BigEndian.AppendUint64(nil, uint64(pos))
 	return base64.RawURLEncoding.EncodeToString(append(raw, j.cursorMAC(query, raw)...)), nil
 }
 
