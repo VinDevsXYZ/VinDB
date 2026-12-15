@@ -215,6 +215,10 @@ func (b *pagedJournalBase) verifyIndexes(f *os.File) error {
 			}
 		}
 	}
+	return b.verifySecondaryAgainst(f, base)
+}
+
+func (b *pagedJournalBase) verifySecondaryAgainst(f *os.File, base map[string]Record) error {
 	for _, dir := range b.Secondary {
 		expected, e := secondaryEntries(base, dir.Field)
 		if e != nil {

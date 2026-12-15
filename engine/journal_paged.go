@@ -118,41 +118,17 @@ func (b *pagedJournalBase) readPage(f *os.File, i int) error {
 			return nil
 		}
 	}
-	p := b.Pages[i]
-	raw := make([]byte, p.Size)
-	if _, err := f.ReadAt(raw, p.Offset); err != nil {
+	page, size, err := b.decodePage(f, i)
+	if err != nil {
 		return err
 	}
-	hash := sha256.Sum256(raw)
-	if hex.EncodeToString(hash[:]) != p.Hash {
-		return fmt.Errorf("invalid paged journal page checksum at byte %d", p.Offset)
-	}
-	keys := make([]string, p.Count)
-	ends := make([]int, p.Count+1)
-	c := nativeCursor{raw}
-	last := ""
-	for k := range keys {
-		key, err := c.text()
-		if err != nil || key <= last || (k == 0 && key != p.First) || key > p.Last {
-			return fmt.Errorf("invalid paged journal row directory key")
-		}
-		n, err := c.uint()
-		if err != nil || n == 0 || n > uint64(len(raw)-ends[k]) {
-			return fmt.Errorf("invalid paged journal row directory length")
-		}
-		keys[k], ends[k+1], last = key, ends[k]+int(n), key
-	}
-	if last != p.Last || ends[len(keys)] != len(c.p) {
-		return fmt.Errorf("paged journal row directory does not cover the page")
-	}
-	page := verifiedJournalPage{c.p, keys, ends}
 	b.cached, b.verifiedJournalPage = i, page
 	// Only indexed journals retain extra pages. Range results often jump across
 	// primary pages. A single oversized row remains readable, but it
 	// cannot evict the working set or occupy the reusable cache.
 	if len(b.Secondary) > 0 {
-		cost := len(raw) + len(keys)*16 + len(ends)*8
-		for _, key := range keys {
+		cost := size + len(page.keys)*16 + len(page.ends)*8
+		for _, key := range page.keys {
 			cost += len(key)
 		}
 		if cost <= pagedJournalCacheBudget {
@@ -169,6 +145,38 @@ func (b *pagedJournalBase) readPage(f *os.File, i int) error {
 		}
 	}
 	return nil
+}
+
+func (b *pagedJournalBase) decodePage(f *os.File, i int) (verifiedJournalPage, int, error) {
+	p := b.Pages[i]
+	raw := make([]byte, p.Size)
+	if _, err := f.ReadAt(raw, p.Offset); err != nil {
+		return verifiedJournalPage{}, 0, err
+	}
+	hash := sha256.Sum256(raw)
+	if hex.EncodeToString(hash[:]) != p.Hash {
+		return verifiedJournalPage{}, 0, fmt.Errorf("invalid paged journal page checksum at byte %d", p.Offset)
+	}
+	keys := make([]string, p.Count)
+	ends := make([]int, p.Count+1)
+	c := nativeCursor{raw}
+	last := ""
+	for k := range keys {
+		key, err := c.text()
+		if err != nil || key <= last || (k == 0 && key != p.First) || key > p.Last {
+			return verifiedJournalPage{}, 0, fmt.Errorf("invalid paged journal row directory key")
+		}
+		n, err := c.uint()
+		if err != nil || n == 0 || n > uint64(len(raw)-ends[k]) {
+			return verifiedJournalPage{}, 0, fmt.Errorf("invalid paged journal row directory length")
+		}
+		keys[k], ends[k+1], last = key, ends[k]+int(n), key
+	}
+	if last != p.Last || ends[len(keys)] != len(c.p) {
+		return verifiedJournalPage{}, 0, fmt.Errorf("paged journal row directory does not cover the page")
+	}
+	page := verifiedJournalPage{c.p, keys, ends}
+	return page, len(raw), nil
 }
 
 func (b *pagedJournalBase) row(i int) (Record, error) {

@@ -191,36 +191,99 @@ func rewriteClosedJournal(source, target string, paged bool) (journalCompaction,
 
 func verifyCompactedJournal(dst *os.File, src *journal, current map[string]Record) (*journal, error) {
 	verified := &journal{file: dst, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
+	var magic [8]byte
+	if _, err := dst.ReadAt(magic[:], 0); err != nil {
+		return nil, err
+	}
+	if string(magic[:]) == pagedJournalMagic || string(magic[:]) == indexedPagedMagic {
+		return verifyPagedCandidate(verified, src, current, string(magic[:]) == indexedPagedMagic)
+	}
 	if err := verified.replay(false); err != nil {
 		return nil, err
 	}
-	actual, err := verified.currentRows()
-	if err != nil {
-		return nil, err
-	}
+	actual := verified.rows
 	if !verified.native || verified.revision != src.revision || verified.setup.Collection != src.setup.Collection || verified.setup.IDField != src.setup.IDField || !slices.Equal(verified.setup.Indexes, src.setup.Indexes) ||
 		len(actual) != len(current) || (verified.paged == nil && src.paged == nil && !reflect.DeepEqual(verified.indexes, src.indexes)) {
 		return nil, fmt.Errorf("compacted journal verification failed")
 	}
 	for k, old := range current {
-		got, ok := actual[k]
-		if !ok || len(got) != len(old) {
-			return nil, fmt.Errorf("compacted record mismatch")
-		}
-		for field, a := range old {
-			b, ok := got[field]
-			if !ok {
-				return nil, fmt.Errorf("compacted field missing")
-			}
-			x, err := nativeValue(nil, a)
-			if err != nil {
-				return nil, err
-			}
-			y, err := nativeValue(nil, b)
-			if err != nil || !bytes.Equal(x, y) {
-				return nil, fmt.Errorf("compacted value mismatch")
-			}
+		if err := verifyCompactedRecord(old, actual[k]); err != nil {
+			return nil, err
 		}
 	}
 	return verified, nil
+}
+
+// The freshly staged generation has no tail. Walk each primary page once
+// against the source map, then compare every secondary posting to that same
+// map. Never build a second map of decoded documents for the staged file.
+func verifyPagedCandidate(dst, src *journal, current map[string]Record, indexed bool) (*journal, error) {
+	info, err := dst.file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	base, err := openPagedJournalBase(dst.file, info.Size(), indexed)
+	if err != nil {
+		return nil, err
+	}
+	if base.tailStart != info.Size() || base.Revision != src.revision ||
+		base.Setup.Collection != src.setup.Collection || base.Setup.IDField != src.setup.IDField ||
+		!slices.Equal(base.Setup.Indexes, src.setup.Indexes) {
+		return nil, fmt.Errorf("compacted journal verification failed")
+	}
+	// A verification scan does not need the reusable lookup working set.
+	count := 0
+	for i := range base.Pages {
+		page, _, err := base.decodePage(dst.file, i)
+		if err != nil {
+			return nil, err
+		}
+		base.verifiedJournalPage = page
+		for pos, key := range page.keys {
+			row, err := base.row(pos)
+			if err != nil {
+				return nil, err
+			}
+			if err = verifyCompactedRecord(current[key], row); err != nil {
+				return nil, err
+			}
+			count++
+		}
+	}
+	if count != len(current) {
+		return nil, fmt.Errorf("compacted record count mismatch")
+	}
+	base.verifiedJournalPage = verifiedJournalPage{}
+	if err := base.verifySecondaryAgainst(dst.file, current); err != nil {
+		return nil, err
+	}
+	if _, err := dst.file.Seek(base.tailStart, io.SeekStart); err != nil {
+		return nil, err
+	}
+	dst.native, dst.paged, dst.setup, dst.revision = true, base, base.Setup, base.Revision
+	for _, f := range dst.setup.Indexes {
+		dst.indexes[f] = map[string]map[string]struct{}{}
+	}
+	return dst, nil
+}
+
+func verifyCompactedRecord(old, got Record) error {
+	if old == nil || got == nil || len(got) != len(old) {
+		return fmt.Errorf("compacted record mismatch")
+	}
+	for field, a := range old {
+		b, ok := got[field]
+		if !ok {
+			return fmt.Errorf("compacted field missing")
+		}
+		x, err := nativeValue(nil, a)
+		if err != nil {
+			return err
+		}
+		y, err := nativeValue(nil, b)
+		if err != nil || !bytes.Equal(x, y) {
+			return fmt.Errorf("compacted value mismatch")
+		}
+	}
+	return nil
 }
