@@ -133,9 +133,15 @@ This preview requires a journal no larger than 32 MiB when rotation starts, a re
 
 On seven macOS arm64 runs with 500 synthetic records and repeated 1.46 MiB updates, the file shrank from 7.70 MB just before rotation to 3.09 MB after the triggering commit. Median acknowledgment was 15.17 ms for ordinary updates and 48.82 ms when rotation was needed. The subprocess tests killed owners before and after file sync, after rename, and after directory sync; reopening preserved acknowledged data and named indexes. These are process-crash tests, not hardware power-loss certification. Run `node benchmarks/journal-auto-compact.ts` after building the engine to repeat the measurement.
 
+### Verification allocation
+
+Staged J4 and J5 files are checked one primary page at a time against the source records. The verifier still checks every record and secondary posting, but no longer keeps a second copy of the entire record map.
+
+For a staged 15,000-row J5 file with two indexes, three runs on an Apple M3 Pro cut the median verification time from 122 ms to 93 ms. Total allocation per run fell from 121 MB to 83 MB, measured by the Go benchmark. These are allocations during candidate verification, not peak RAM or total compaction time. Repeat with `cd engine && go test -run '^$' -bench '^BenchmarkVerifyPagedCandidate$' -benchmem -count=3`.
+
 ## What to build next
 
-Reduce temporary memory during compaction and test storage failures on more filesystems. A server, users, extra drivers, and native date and binary values come later.
+Measure peak memory during full compaction and test storage failures on more filesystems. A server, users, extra drivers, and native date and binary values come later.
 
 ## Release gates
 
