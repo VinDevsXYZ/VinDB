@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { createConnection } from "node:net";
+import type { Readable, Writable } from "node:stream";
+import type { EventEmitter } from "node:events";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { readFile, rm, mkdir, mkdtemp, link } from "node:fs/promises";
@@ -190,16 +193,31 @@ export class VinDBJournalError extends Error {
 
 type JournalStartup = { ready: true; revision: number; recoveredTailBytes: number };
 
-async function journalConnection<TStartup extends JournalStartup>(args: string[], binary?: string) {
+type JournalTransport = {
+    input: Readable; output: Writable; closeEvent: EventEmitter;
+    terminate: () => void; diagnostics?: Readable;
+};
+
+function journalConnection<TStartup extends JournalStartup>(args: string[], binary?: string) {
     const child = spawn(executable(binary), args, { stdio: ["pipe", "pipe", "pipe"] });
-    const stream = createInterface({ input: child.stdout });
+    return journalProtocol<TStartup>({
+        input:child.stdout,output:child.stdin,closeEvent:child,
+        terminate:()=>child.kill(),diagnostics:child.stderr,
+    });
+}
+
+async function journalProtocol<TStartup extends JournalStartup>(transport: JournalTransport) {
+    const {input,output,closeEvent,terminate,diagnostics} = transport;
+    const stream = createInterface({ input });
     const lines = stream[Symbol.asyncIterator]();
     let diagnostic = "";
     let closed = false;
-    child.stderr.on("data", b => { if (diagnostic.length < 8192) diagnostic += b.toString(); });
-    child.on("error", e => { diagnostic ||= e.message; stream.close(); });
-    child.stdin.on("error", e => { diagnostic ||= e.message; stream.close(); });
-    const exited = new Promise<void>(done => child.once("close", () => done()));
+    diagnostics?.on("data", b => { if (diagnostic.length < 8192) diagnostic += b.toString(); });
+    const onError = (e:Error) => { diagnostic ||= e.message; stream.close(); };
+    stream.on("error",onError);
+    closeEvent.on("error",onError);
+    if (output !== closeEvent) output.on("error",onError);
+    const exited = new Promise<void>(done => closeEvent.once("close", () => done()));
     async function next() {
         const reply = await lines.next();
         if (reply.done) {
@@ -223,7 +241,7 @@ async function journalConnection<TStartup extends JournalStartup>(args: string[]
         startup = await next();
         if (startup.ready !== true) throw new Error("Invalid VinDB journal startup reply");
     } catch (e) {
-        child.kill();
+        terminate();
         await exited;
         throw e;
     }
@@ -238,7 +256,7 @@ async function journalConnection<TStartup extends JournalStartup>(args: string[]
         } catch (e) { return Promise.reject(e); }
         const run = tail.then(async () => {
             await new Promise<void>((ok, fail) => {
-                child.stdin.write(payload + "\n", e => e ? fail(new VinDBJournalError("Journal request may not have completed; reopen and check", "uncertain")) : ok());
+                output.write(payload + "\n", e => e ? fail(new VinDBJournalError("Journal request may not have completed; reopen and check", "uncertain")) : ok());
             });
             return next() as Promise<T>;
         });
@@ -249,7 +267,7 @@ async function journalConnection<TStartup extends JournalStartup>(args: string[]
         if (closed) return exited;
         closed = true;
         await tail;
-        child.stdin.end();
+        output.end();
         await exited;
     }
     return {startup,request,close};
@@ -288,8 +306,22 @@ export const createCatalogJournal = (path: string, schema: readonly JournalSchem
 export const restoreCatalogJournal = async (backup: string, destination: string, sha256: string, binary?: string): Promise<CatalogBackupReceipt> =>
     JSON.parse(await nativeOutput(["journal-catalog-restore",resolve(backup),resolve(destination),sha256],undefined,binary));
 
+type CatalogStartup = JournalStartup & {collections:string[]};
+type CatalogConnection = Awaited<ReturnType<typeof journalProtocol<CatalogStartup>>>;
+
 export async function openCatalogJournal(path: string, binary?: string) {
-    const {startup,request,close} = await journalConnection<JournalStartup & {collections:string[]}>(["journal-catalog-serve",resolve(path)],binary);
+    return catalogClient(await journalConnection<CatalogStartup>(["journal-catalog-serve",resolve(path)],binary));
+}
+
+/** Connect to a private Unix socket served by journal-catalog-listen. */
+export async function connectCatalogJournal(socketPath: string) {
+    const socket = createConnection({path:resolve(socketPath)});
+    return catalogClient(await journalProtocol<CatalogStartup>({
+        input:socket,output:socket,closeEvent:socket,terminate:()=>socket.destroy(),
+    }));
+}
+
+function catalogClient({startup,request,close}: CatalogConnection) {
     const names = new Set(startup.collections);
     return {
         startup,

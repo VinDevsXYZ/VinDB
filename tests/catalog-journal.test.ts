@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { access, appendFile, copyFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
+import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
-    createCatalogJournal, createJournal, openCatalogJournal, openJournal,
+    connectCatalogJournal, createCatalogJournal, createJournal, openCatalogJournal, openJournal,
     restoreCatalogJournal, VinDBJournalError,
 } from "../src/api.ts";
 
@@ -142,4 +146,55 @@ test("catalog and legacy journals cannot silently open or modify each other's fi
     await assert.rejects(openJournal(catalog),/invalid journal header/);
     await assert.rejects(createCatalogJournal(join(dir,"duplicate.vj"),[schema[0],schema[0]]),/duplicate collection/);
     await assert.rejects(createCatalogJournal(join(dir,"empty.vj"),[]),/expected 1/);
+}));
+
+test("two independent socket clients share commits without independent file owners",()=>fixture(async dir=>{
+    const path = join(dir,"live.vj");
+    // Unix socket paths are short on both supported platforms.
+    const socketDir = await mkdtemp("/tmp/vj-");
+    const socket = join(socketDir,"s");
+    const binary = resolve(process.env.VINDB_BINARY ?? "bin/vindb");
+    const clients: Awaited<ReturnType<typeof connectCatalogJournal>>[] = [];
+    await createCatalogJournal(path,schema);
+    try {
+        await assert.rejects(connectCatalogJournal(socket),/ENOENT/);
+        const server = spawn(binary,["journal-catalog-listen",path,socket],{stdio:["ignore","pipe","pipe"]});
+        const done = once(server,"exit");
+        const hello = createInterface({input:server.stdout})[Symbol.asyncIterator]();
+        try {
+            assert.equal(JSON.parse((await hello.next()).value).ready,true);
+            assert.equal((await stat(socket)).mode & 0o777,0o600);
+            for (let i=0;i<2;i++) clients.push(await connectCatalogJournal(socket));
+            const [a,b] = clients;
+            await assert.rejects(openCatalogJournal(path),/writer lock/);
+            await a.commit(0,[
+                {collection:"Customers",changes:[{put:{id:1,balance:0}}]},
+                {collection:"Orders",changes:[{put:{orderId:1,state:"start"}}]},
+            ]);
+            await Promise.all(clients.map(async db=>{
+                for(let i=0;i<4;i++) {
+                    for (;;) {
+                        const {revision,record} = await db.collection("Customers").get(1);
+                        try {
+                            await db.commit(revision,[{collection:"Customers",changes:[{patch:{id:1,set:{balance:Number(record!.balance)+1}}}]}]);
+                            break;
+                        } catch (err) {
+                            if (!(err instanceof VinDBJournalError && err.code==="conflict")) throw err;
+                        }
+                    }
+                }
+            }));
+            assert.deepEqual(await b.getMany([{collection:"Customers",id:1},{collection:"Orders",id:1}]),{
+                revision:9,records:[{id:1,balance:8},{orderId:1,state:"start"}],
+            });
+        } finally {
+            await Promise.all(clients.map(c=>c.close()));
+            server.kill("SIGTERM");
+            await done;
+            await hello.return?.();
+        }
+        await assert.rejects(access(socket),/ENOENT/);
+        const reopened = await openCatalogJournal(path);
+        try { assert.equal(reopened.startup.revision,9); } finally { await reopened.close(); }
+    } finally { await rm(socketDir,{recursive:true,force:true}); }
 }));

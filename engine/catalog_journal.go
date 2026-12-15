@@ -13,10 +13,12 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 )
 
 type catalogJournal struct {
+	mu          sync.Mutex
 	file        *os.File
 	byName      map[string]int
 	collections []*journal
@@ -421,9 +423,10 @@ func catalogJournalCommand(args []string, in io.Reader, out io.Writer) error {
 			return err
 		}
 		return enc.Encode(r)
-	case "journal-catalog-serve":
-		if len(args) != 2 {
-			return fmt.Errorf("expected one journal path")
+	case "journal-catalog-serve", "journal-catalog-listen":
+		listen := args[0] == "journal-catalog-listen"
+		if (!listen && len(args) != 2) || (listen && len(args) != 3) {
+			return fmt.Errorf("expected a journal path and, for listen, a local socket path")
 		}
 		f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
 		if err != nil {
@@ -437,39 +440,69 @@ func catalogJournalCommand(args []string, in io.Reader, out io.Writer) error {
 		if err = c.replay(true); err != nil {
 			return err
 		}
-		names := make([]string, 0, len(c.collections))
-		for _, j := range c.collections {
-			names = append(names, j.setup.Collection)
+		if listen {
+			return c.serveLocal(args[2], out)
 		}
-		if err = enc.Encode(map[string]any{"ready": true, "revision": c.revision, "recoveredTailBytes": c.recovered, "collections": names}); err != nil {
-			return err
-		}
-		sc := bufio.NewScanner(in)
-		sc.Buffer(make([]byte, 4096), maxRow+4096)
-		for sc.Scan() {
-			var q catalogRequest
-			var reply any
-			if err = strictJSON(sc.Bytes(), &q); err == nil {
-				reply, err = c.query(q)
-			}
-			if err != nil {
-				code := "invalid"
-				if errors.Is(err, errConflict) {
-					code = "conflict"
-				} else if c.poisoned {
-					code = "uncertain"
-				}
-				reply = map[string]any{"error": err.Error(), "code": code}
-			}
-			if err = enc.Encode(reply); err != nil {
-				return err
-			}
-			if c.poisoned {
-				return fmt.Errorf("catalog journal stopped after uncertain write")
-			}
-		}
-		return sc.Err()
+		return c.serveStream(in, out)
 	default:
 		return fmt.Errorf("unknown catalog journal command")
 	}
+}
+
+func (c *catalogJournal) startup() map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.poisoned {
+		return map[string]any{"error": "catalog owner must reopen after uncertain write", "code": "uncertain"}
+	}
+	names := make([]string, 0, len(c.collections))
+	for _, j := range c.collections {
+		names = append(names, j.setup.Collection)
+	}
+	return map[string]any{"ready": true, "revision": c.revision, "recoveredTailBytes": c.recovered, "collections": names}
+}
+
+func (c *catalogJournal) serveStream(in io.Reader, out io.Writer) error {
+	enc := json.NewEncoder(out)
+	hello := c.startup()
+	if err := enc.Encode(hello); err != nil {
+		return err
+	}
+	if hello["ready"] != true {
+		return fmt.Errorf("catalog owner must reopen after uncertain write")
+	}
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 4096), maxRow+4096)
+	for sc.Scan() {
+		var q catalogRequest
+		var reply any
+		err := strictJSON(sc.Bytes(), &q)
+		c.mu.Lock()
+		if c.poisoned {
+			err = fmt.Errorf("catalog owner must reopen after uncertain write")
+		}
+		if err == nil {
+			reply, err = c.query(q)
+		}
+		poisoned := c.poisoned
+		c.mu.Unlock()
+		if err != nil {
+			code := "invalid"
+			if errors.Is(err, errConflict) {
+				code = "conflict"
+			} else if poisoned {
+				code = "uncertain"
+			}
+			reply = map[string]any{"error": err.Error(), "code": code}
+		}
+		// Committed rows are immutable. A slow client must not hold the
+		// execution lock while receiving its reply.
+		if err = enc.Encode(reply); err != nil {
+			return err
+		}
+		if poisoned {
+			return fmt.Errorf("catalog stopped after uncertain write")
+		}
+	}
+	return sc.Err()
 }
