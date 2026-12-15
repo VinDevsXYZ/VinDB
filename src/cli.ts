@@ -1,6 +1,6 @@
 import {readFile,writeFile,mkdir,rm,readdir} from "node:fs/promises";
 import {join} from "node:path";
-import {snapshotHash,rewritePacked,rollbackPacked,protectCompact,protectJournalCompact,compactJournal,pageJournal,upgradeJournal,packVDON,packPagedVDON,packPagedJSON,packIndexedVDON,packIndexedJSON,packLargeJSONL,verifyLargePacked,compressPagedVDON,expandPagedVDON,unpackVDON,verifyPacked,protectFile,protectJournal,recoverFile,checkProtected,formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
+import {snapshotHash,rewritePacked,rollbackPacked,protectCompact,protectJournalCompact,compactJournal,pageJournal,upgradeJournal,packVDON,packPagedVDON,packPagedJSON,packIndexedVDON,packIndexedJSON,packLargeJSONL,verifyLargePacked,packPatternJSONL,verifyPatternPacked,getPatternPackedRaw,exportPatternJSONL,compressPagedVDON,expandPagedVDON,unpackVDON,verifyPacked,protectFile,protectJournal,recoverFile,checkProtected,formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
 const [command,input,output,collection="Records",idField="id"] = process.argv.slice(2);
 try {
     if(command==="snapshot-hash"){
@@ -23,6 +23,18 @@ try {
     }else if(command==="pack-large-jsonl"){
         if(!input||!output||process.argv.length>7)throw Error("Usage: node src/cli.ts pack-large-jsonl INPUT.ndjson NEW_FILE.vindb [COLLECTION] [ID_FIELD]");
         console.log(JSON.stringify(await packLargeJSONL(input,output,{collection,idField})));
+    }else if(command==="pack-pattern-jsonl"){
+        if(!input||!output||process.argv.length>7)throw Error("Usage: node src/cli.ts pack-pattern-jsonl INPUT.ndjson NEW_FILE.vindb [COLLECTION] [ID_FIELD]");
+        console.log(JSON.stringify(await packPatternJSONL(input,output,{collection,idField})));
+    }else if(command==="verify-pattern-packed"){
+        if(!input||process.argv.length!==4)throw Error("Usage: node src/cli.ts verify-pattern-packed FILE");
+        console.log(JSON.stringify(await verifyPatternPacked(input)));
+    }else if(command==="get-pattern-packed"){
+        if(!input||output===undefined||process.argv.length>6)throw Error("Usage: node src/cli.ts get-pattern-packed FILE ID_JSON [FIELD]");
+        process.stdout.write(await getPatternPackedRaw(input,output,process.argv[5]));
+    }else if(command==="export-pattern-jsonl"){
+        if(!input||!output||process.argv.length!==5)throw Error("Usage: node src/cli.ts export-pattern-jsonl FILE NEW_FILE.ndjson");
+        console.log(JSON.stringify(await exportPatternJSONL(input,output)));
     }else if(command==="verify-large-packed"){
         if(!input||process.argv.length!==4)throw Error("Usage: node src/cli.ts verify-large-packed FILE");
         console.log(JSON.stringify(await verifyLargePacked(input)));

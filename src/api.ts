@@ -432,6 +432,104 @@ export const packLargeJSONL = async (source: string, destination: string, schema
     JSON.parse(await nativeOutput(["pack-large-jsonl",resolve(source),resolve(destination),schema.collection,schema.idField],undefined,binary));
 export const verifyLargePacked = async (path: string, binary?: string): Promise<{collections:number; records:number; bytes:number; segments:number}> =>
     JSON.parse(await nativeOutput(["verify-large-packed",resolve(path)],undefined,binary));
+type PatternID = string | number;
+export type PatternReport = {
+    collections: 1; records: number; bytes: number; collection: string; idField: string;
+    leaves: number; patternLeaves: number; literalLeaves: number; routePages: number;
+    routeBytes: number; manifestBytes: number; denseIDs: boolean;
+};
+export type PatternFieldReply =
+    {found: false} | {found: true; present: false} | {found: true; present: true; value: Json};
+export type PatternRecordReply = {found: false} | {found: true; record: Document};
+
+function validPatternID(id: PatternID) {
+    return typeof id === "string" && id.length !== 0 || typeof id === "number" && Number.isSafeInteger(id);
+}
+function decodePatternReply<T>(line: string): T {
+    return JSON.parse(line, (_key, value) => {
+        if (typeof value === "number" && (!Number.isFinite(value) ||
+            Number.isInteger(value) && !Number.isSafeInteger(value))) {
+            throw new RangeError("Outside JavaScript's safe number range; read the raw JSON reply");
+        }
+        return value;
+    });
+}
+
+/** Build a new, opt-in immutable snapshot from source-ordered NDJSON. Never overwrites. */
+export const packPatternJSONL = async (source: string, destination: string, schema: {collection:string;idField:string}, binary?: string): Promise<PatternReport> =>
+    JSON.parse(await nativeOutput(["pack-pattern-jsonl",resolve(source),resolve(destination),schema.collection,schema.idField],undefined,binary));
+/** Verify every leaf and exact ID route before accepting a snapshot. */
+export const verifyPatternPacked = async (path: string, binary?: string): Promise<PatternReport> =>
+    JSON.parse(await nativeOutput(["verify-pattern-packed",resolve(path)],undefined,binary));
+/** Export verified rows in original order, with lossless numeric JSON tokens. */
+export const exportPatternJSONL = async (source: string, destination: string, binary?: string): Promise<PatternReport> =>
+    JSON.parse(await nativeOutput(["export-pattern-jsonl",resolve(source),resolve(destination)],undefined,binary));
+
+/** One-shot native reply; use readRaw on a long-lived reader for repeated reads. */
+export const getPatternPackedRaw = (path: string, idJSON: string, field?:string, binary?: string): Promise<string> =>
+    nativeOutput(["get-pattern-packed",resolve(path),idJSON,...(field===undefined?[]:[field])],undefined,binary);
+export function getPatternPacked(path:string, id:PatternID, field?:undefined, binary?:string): Promise<PatternRecordReply>;
+export function getPatternPacked(path:string, id:PatternID, field:string, binary?:string): Promise<PatternFieldReply>;
+export async function getPatternPacked(path:string, id:PatternID, field?:string, binary?:string):Promise<PatternFieldReply|PatternRecordReply>{
+    if(!validPatternID(id)) throw new TypeError("Expected a non-empty string or safe integer ID");
+    return decodePatternReply(await getPatternPackedRaw(path,JSON.stringify(id),field,binary));
+}
+
+/** Keep one verified-on-access native session open for indexed row and field lookups. */
+export async function openPatternPacked(path:string,binary?:string){
+    const p=spawn(executable(binary),["serve-pattern-packed",resolve(path)],{stdio:["pipe","pipe","pipe"]});
+    const stream=createInterface({input:p.stdout});
+    const lines=stream[Symbol.asyncIterator]();
+    const exited=new Promise<void>(done=>p.once("close",()=>done()));
+    let error="",closed=false;
+    const bad=(e:Error)=>{error ||= e.message; stream.close();};
+    p.on("error",bad);
+    p.stdin.on("error",bad);
+    p.stderr.on("data",b=>{if(error.length<8192)error+=b.toString();});
+    async function next(){
+        const row=await lines.next();
+        if(row.done){await exited;throw Error(error.trim()||"VinDB pattern reader exited");}
+        if(row.value.startsWith('{"error":')) throw Error(JSON.parse(row.value).error);
+        return row.value;
+    }
+    let meta:{ready:boolean;collection:string;idField:string;count:number};
+    try{
+        meta=JSON.parse(await next());
+        if(meta.ready!==true||typeof meta.collection!=="string"||typeof meta.idField!=="string"||!Number.isSafeInteger(meta.count))throw Error("Invalid VinDB pattern startup reply");
+    }catch(e){p.kill();stream.close();throw e;}
+    let tail=Promise.resolve<unknown>(undefined);
+    async function readRaw(id:PatternID,field?:string):Promise<string>{
+        if(closed)throw Error("VinDB pattern reader closed");
+        if(!validPatternID(id))throw TypeError("Expected a non-empty string or safe integer ID");
+        if(field!==undefined&&typeof field!=="string")throw TypeError("Expected a field name");
+        const request=JSON.stringify(field===undefined?{id}:{id,field})+"\n";
+        if(Buffer.byteLength(request)>=(16<<20))throw RangeError("VinDB pattern request too large");
+        const pending=tail.then(async()=>{await new Promise<void>((ok,fail)=>p.stdin.write(request,e=>e?fail(e):ok()));return await next();});
+        tail=pending.catch(()=>{});
+        return pending;
+    }
+    return {
+        collection:meta.collection,idField:meta.idField,count:meta.count,
+        readRaw,
+        async findUnique(id:PatternID):Promise<Document|null>{
+            const v=decodePatternReply<PatternRecordReply>(await readRaw(id));
+            return v.found?v.record:null;
+        },
+        async findField(id:PatternID,field:string):Promise<PatternFieldReply>{
+            if(typeof field!=="string")throw TypeError("Expected a field name");
+            return decodePatternReply(await readRaw(id,field));
+        },
+        async close(){
+            if(closed)return;
+            closed=true;
+            await tail;
+            p.stdin.end();
+            await exited;
+            stream.close();
+        },
+    };
+}
+
 /** Opt-in page compression. Output is new and directly queryable; source is untouched. */
 export const compressPagedVDON = (source: string, destination: string, binary?: string) =>
     command(["compress-paged", resolve(source), resolve(destination)], undefined, binary);

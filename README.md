@@ -35,6 +35,43 @@ node src/cli.ts pack-paged examples/catalog.vdon catalog-paged.vindb
 
 Open it with `openPagedSync("catalog-paged.vindb")` from the TypeScript API. It verifies the manifest and each page as it reaches it. For an up-front full check, use `verify-packed` or the ordinary `openPacked()` API. The paged reader intentionally doesn't claim unopened pages are intact.
 
+### Pattern snapshots (opt in)
+
+Keep your usual snapshot format unless you want to try pattern storage. This
+preview compiles one immutable collection from newline-delimited JSON:
+
+    node src/cli.ts pack-pattern-jsonl readings.ndjson readings.vindb Readings id
+    node src/cli.ts verify-pattern-packed readings.vindb
+    node src/cli.ts get-pattern-packed readings.vindb 42 temperature
+    node src/cli.ts get-pattern-packed readings.vindb '"42"'
+    node src/cli.ts export-pattern-jsonl readings.vindb readings-back.ndjson
+
+Numbers and strings are distinct IDs. The field reply separates missing IDs,
+missing fields and explicit nulls. From TypeScript, use
+`openPatternPacked(path)`, then `findUnique(id)` or `findField(id, field)` on
+the returned reader, and call `close()` when done. It keeps one native process
+open for repeated reads. Exact numeric JSON tokens (including `-0` and trailing
+decimal places) are available through `readRaw(id, field?)`, the CLI or
+NDJSON export; ordinary JavaScript results still use JavaScript numbers.
+
+A leaf keeps source order so formulas and shared text have a chance to help.
+The writer chooses a literal leaf when the ordered encoding costs more or
+does not fit. An index routes other IDs to their leaf; consecutive integer IDs
+can go directly to a row. The 1,024-row bound is per leaf, not a collection
+row cap. Row size, JSON nesting, hash collision and metadata budgets still
+apply. Mixed-ID builds and full verification spill sorted routes to disk
+(12 bytes per routed row, with extra space while splitting a large bucket).
+Standalone verification uses the system temporary directory; set `TMPDIR`
+to a disk with room for large mixed-ID snapshots. One lookup verifies the pages it actually reads, not unread pages.
+Full verification and export check the whole file; neither build nor export
+overwrites an existing path.
+
+This is a separate, experimental on-disk format. It needs a matching native
+binary, does not change P1–P5, and is not opened by the older packed readers,
+rewrite/rollback CLI, journal or Explorer. It is not necessarily smaller or
+faster than P5 on unique or scattered data. Keep the original input until
+you have checked the export.
+
 ## VDON Studio for macOS
 
 [Build Studio](macos/README.md) for a native, syntax-highlighted editor and preview pane. [Run VDON queries](docs/interpreter.md) with field filters such as `where item.rarity == 'rare' and price <= 25`. The bundled `run-vdon` interpreter runs VDON data queries directly without compiling them to `.vindb`.

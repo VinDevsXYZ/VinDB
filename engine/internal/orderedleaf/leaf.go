@@ -1,5 +1,5 @@
 // Package orderedleaf experiments with direct field reads in a source-ordered
-// leaf. Its wire is private. No VinDB snapshot reader or writer uses it.
+// leaf used by the opt-in pattern snapshot. Older packed formats are unchanged.
 package orderedleaf
 
 import (
@@ -109,12 +109,35 @@ func (l *Leaf) Lookup(id ID, field string) (json.RawMessage, bool) {
 	if !ok {
 		return nil, false
 	}
+	return l.ValueAt(i, field)
+}
+
+func (l *Leaf) Len() int { return l.rows }
+
+// ValueAt decodes one cell after the snapshot routes an ID to an ordinal.
+func (l *Leaf) ValueAt(i int, field string) (json.RawMessage, bool) {
+	if i < 0 || i >= l.rows {
+		return nil, false
+	}
 	col, ok := l.columns[field]
 	if !ok {
 		return nil, false
 	}
 	raw := col.cell(i)
 	return raw, len(raw) != 0
+}
+
+func (l *Leaf) RowAt(i int) map[string]json.RawMessage {
+	if i < 0 || i >= l.rows {
+		return nil
+	}
+	row := make(map[string]json.RawMessage, len(l.columns))
+	for name, col := range l.columns {
+		if raw := col.cell(i); len(raw) != 0 {
+			row[name] = raw
+		}
+	}
+	return row
 }
 
 func index(rows []Row) (byte, []byte, error) {
