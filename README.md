@@ -46,6 +46,15 @@ preview compiles one immutable collection from newline-delimited JSON:
     node src/cli.ts get-pattern-packed readings.vindb '"42"'
     node src/cli.ts export-pattern-jsonl readings.vindb readings-back.ndjson
 
+To go directly from a framed VDON stream to an indexed snapshot, verify its
+declared collection and ID field as part of compilation:
+
+    bin/vindb encode-vdon-stream Readings id < readings.ndjson > readings.vdonstream
+    node src/cli.ts pack-pattern-vdon-stream readings.vdonstream readings.vindb Readings id
+
+The decoded NDJSON is temporary. A failed frame or footer, schema mismatch,
+duplicate ID across frames, or existing destination prevents publication.
+
 Numbers and strings are distinct IDs. The field reply separates missing IDs,
 missing fields and explicit nulls. From TypeScript, use
 `openPatternPacked(path)`, then `findUnique(id)` or `findField(id, field)` on

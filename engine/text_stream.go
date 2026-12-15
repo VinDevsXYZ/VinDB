@@ -98,6 +98,10 @@ func encodeVDONStream(in io.Reader, out io.Writer, collection, id string) error 
 }
 
 func decodeVDONStream(in io.Reader, out io.Writer) error {
+	return decodeVDONStreamSchema(in, out, "", "")
+}
+
+func decodeVDONStreamSchema(in io.Reader, out io.Writer, collection, id string) error {
 	r := bufio.NewReaderSize(in, 64<<10)
 	line := func() (string, error) {
 		b, err := r.ReadSlice('\n')
@@ -157,6 +161,9 @@ func decodeVDONStream(in io.Reader, out io.Writer) error {
 			return fmt.Errorf("invalid VDON stream frame rows or collections")
 		}
 		x := catalog[0]
+		if collection != "" && (x.Collection != collection || x.IDField != id) {
+			return fmt.Errorf("VDON stream schema differs from requested snapshot")
+		}
 		if schema.Collection != "" && (schema.Collection != x.Collection || schema.IDField != x.IDField) {
 			return fmt.Errorf("VDON stream frame changed collection or ID field")
 		}

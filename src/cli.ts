@@ -1,6 +1,6 @@
 import {readFile,writeFile,mkdir,rm,readdir} from "node:fs/promises";
 import {join} from "node:path";
-import {snapshotHash,rewritePacked,rollbackPacked,protectCompact,protectJournalCompact,compactJournal,pageJournal,upgradeJournal,packVDON,packPagedVDON,packPagedJSON,packIndexedVDON,packIndexedJSON,packLargeJSONL,verifyLargePacked,packPatternJSONL,verifyPatternPacked,getPatternPackedRaw,exportPatternJSONL,compressPagedVDON,expandPagedVDON,unpackVDON,verifyPacked,protectFile,protectJournal,recoverFile,checkProtected,formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
+import {snapshotHash,rewritePacked,rollbackPacked,protectCompact,protectJournalCompact,compactJournal,pageJournal,upgradeJournal,packVDON,packPagedVDON,packPagedJSON,packIndexedVDON,packIndexedJSON,packLargeJSONL,verifyLargePacked,packPatternJSONL,packPatternVDONStream,verifyPatternPacked,getPatternPackedRaw,exportPatternJSONL,compressPagedVDON,expandPagedVDON,unpackVDON,verifyPacked,protectFile,protectJournal,recoverFile,checkProtected,formatVDONCatalog,parseVDONCatalog,buildVDON,exportVDON,formatVDONText,fromSQL,parseVDONText,toSQL,type Document} from "./api.ts";
 const [command,input,output,collection="Records",idField="id"] = process.argv.slice(2);
 try {
     if(command==="snapshot-hash"){
@@ -23,9 +23,9 @@ try {
     }else if(command==="pack-large-jsonl"){
         if(!input||!output||process.argv.length>7)throw Error("Usage: node src/cli.ts pack-large-jsonl INPUT.ndjson NEW_FILE.vindb [COLLECTION] [ID_FIELD]");
         console.log(JSON.stringify(await packLargeJSONL(input,output,{collection,idField})));
-    }else if(command==="pack-pattern-jsonl"){
-        if(!input||!output||process.argv.length>7)throw Error("Usage: node src/cli.ts pack-pattern-jsonl INPUT.ndjson NEW_FILE.vindb [COLLECTION] [ID_FIELD]");
-        console.log(JSON.stringify(await packPatternJSONL(input,output,{collection,idField})));
+    }else if(command==="pack-pattern-jsonl"||command==="pack-pattern-vdon-stream"){
+        if(!input||!output||process.argv.length>7)throw Error("Usage: node src/cli.ts "+command+" INPUT NEW_FILE.vindb [COLLECTION] [ID_FIELD]");
+        console.log(JSON.stringify(await (command==="pack-pattern-jsonl"?packPatternJSONL:packPatternVDONStream)(input,output,{collection,idField})));
     }else if(command==="verify-pattern-packed"){
         if(!input||process.argv.length!==4)throw Error("Usage: node src/cli.ts verify-pattern-packed FILE");
         console.log(JSON.stringify(await verifyPatternPacked(input)));

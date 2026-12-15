@@ -621,7 +621,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("usage: vindb build|serve|verify GENERATION")
 	}
 	switch args[0] {
-	case "pack-pattern-jsonl", "get-pattern-packed", "verify-pattern-packed", "export-pattern-jsonl", "serve-pattern-packed":
+	case "pack-pattern-jsonl", "pack-pattern-vdon-stream", "get-pattern-packed", "verify-pattern-packed", "export-pattern-jsonl", "serve-pattern-packed":
 		return patternPackedCommand(args, in, out)
 	case "pack-large-jsonl", "verify-large-packed":
 		return largePackedCommand(args, out)

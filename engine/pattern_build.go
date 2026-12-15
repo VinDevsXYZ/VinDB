@@ -519,3 +519,32 @@ func compilePattern(source, destination, name, id string, out io.Writer) error {
 	}
 	return encodePatternReport(out, report)
 }
+
+// Verify the VDON frame sequence and its declared schema before the decoded
+// NDJSON is handed to the ordinary, independently verified snapshot builder.
+func compilePatternStream(source, destination, name, id string, out io.Writer) error {
+	if !largeNameOK(name, id) {
+		return fmt.Errorf("invalid collection or ID field")
+	}
+	if e := rejectPatternDestination(destination); e != nil {
+		return e
+	}
+	f, e := openPatternFile(source)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	staged, e := os.CreateTemp(filepath.Dir(destination), ".vindb-vdon-pattern-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(staged.Name())
+	defer staged.Close()
+	if e = decodeVDONStreamSchema(f, staged, name, id); e != nil {
+		return e
+	}
+	if e = staged.Close(); e != nil {
+		return e
+	}
+	return compilePattern(staged.Name(), destination, name, id, out)
+}

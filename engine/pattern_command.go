@@ -55,6 +55,11 @@ func patternPackedCommand(args []string, in io.Reader, out io.Writer) error {
 			return fmt.Errorf("usage: vindb pack-pattern-jsonl INPUT NEW_FILE COLLECTION ID_FIELD")
 		}
 		return compilePattern(args[1], args[2], args[3], args[4], out)
+	case "pack-pattern-vdon-stream":
+		if len(args) != 5 {
+			return fmt.Errorf("usage: vindb pack-pattern-vdon-stream INPUT NEW_FILE COLLECTION ID_FIELD")
+		}
+		return compilePatternStream(args[1], args[2], args[3], args[4], out)
 	case "get-pattern-packed":
 		if len(args) < 3 || len(args) > 4 {
 			return fmt.Errorf("usage: vindb get-pattern-packed FILE ID_JSON [FIELD]")

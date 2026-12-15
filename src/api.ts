@@ -458,6 +458,9 @@ function decodePatternReply<T>(line: string): T {
 /** Build a new, opt-in immutable snapshot from source-ordered NDJSON. Never overwrites. */
 export const packPatternJSONL = async (source: string, destination: string, schema: {collection:string;idField:string}, binary?: string): Promise<PatternReport> =>
     JSON.parse(await nativeOutput(["pack-pattern-jsonl",resolve(source),resolve(destination),schema.collection,schema.idField],undefined,binary));
+/** Compile a checked VDON stream without publishing an intermediate export. */
+export const packPatternVDONStream = async (source: string, destination: string, schema: {collection:string;idField:string}, binary?: string): Promise<PatternReport> =>
+    JSON.parse(await nativeOutput(["pack-pattern-vdon-stream",resolve(source),resolve(destination),schema.collection,schema.idField],undefined,binary));
 /** Verify every leaf and exact ID route before accepting a snapshot. */
 export const verifyPatternPacked = async (path: string, binary?: string): Promise<PatternReport> =>
     JSON.parse(await nativeOutput(["verify-pattern-packed",resolve(path)],undefined,binary));

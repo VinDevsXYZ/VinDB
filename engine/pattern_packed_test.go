@@ -290,3 +290,88 @@ func BenchmarkPatternNativePoint(b *testing.B) {
 		f.Close()
 	}
 }
+
+func TestPatternVerifiedVDONStreamToCompiledSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	const n = 2102
+	var original bytes.Buffer
+	for i := range n {
+		id := strconv.Itoa(i)
+		if i == 1 {
+			id = "\"0\""
+		}
+		fmt.Fprintf(&original, "{\"id\":%s,\"measure\":%d,\"url\":\"https://sensors.example.net/long/site/%04d/report.json\"", id, 23+i*i, i)
+		if i == 1 {
+			original.WriteString(",\"n\":1.2300e-5,\"state\":null")
+		}
+		if i == 2 {
+			original.WriteString(",\"n\":-0")
+		}
+		original.WriteString("}\n")
+	}
+	encoded := patternTestCommand(t, bytes.NewReader(original.Bytes()), "encode-vdon-stream", "Measurements", "id")
+	wire := filepath.Join(dir, "rows.vdonstream")
+	if e := os.WriteFile(wire, encoded, 0600); e != nil {
+		t.Fatal(e)
+	}
+	expanded := filepath.Join(dir, "verified.ndjson")
+	patternTestCommand(t, bytes.NewReader(encoded), "import-vdon-stream", expanded)
+	explicit := filepath.Join(dir, "from-ndjson.vindb")
+	patternTestCommand(t, nil, "pack-pattern-jsonl", expanded, explicit, "Measurements", "id")
+	direct := filepath.Join(dir, "from-stream.vindb")
+	patternTestCommand(t, nil, "pack-pattern-vdon-stream", wire, direct, "Measurements", "id")
+	read := func(p string) []byte {
+		t.Helper()
+		b, e := os.ReadFile(p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	if !bytes.Equal(read(explicit), read(direct)) {
+		t.Fatal("verified chains produce different snapshots")
+	}
+	reply := patternTestCommand(t, nil, "get-pattern-packed", direct, "\"0\"", "n")
+	if string(reply) != "{\"found\":true,\"present\":true,\"value\":1.2300e-5}\n" {
+		t.Fatalf("unexpected read: %s", reply)
+	}
+	another := patternTestCommand(t, nil, "get-pattern-packed", direct, "0", "n")
+	if string(another) != "{\"found\":true,\"present\":false}\n" {
+		t.Fatalf("unexpected read: %s", another)
+	}
+	back := filepath.Join(dir, "back.ndjson")
+	patternTestCommand(t, nil, "export-pattern-jsonl", direct, back)
+	comparePatternNDJSON(t, original.Bytes(), read(back))
+
+	bad := filepath.Join(dir, "corrupt.vdonstream")
+	footer := bytes.LastIndex(encoded, []byte("\nend ")) + 1
+	if footer == 0 {
+		t.Fatal("fixture missing VDON stream footer")
+	}
+	if e := os.WriteFile(bad, encoded[:footer], 0600); e != nil {
+		t.Fatal(e)
+	}
+	hold := filepath.Join(dir, "must-not-exist.vindb")
+	for _, args := range [][]string{
+		{"pack-pattern-vdon-stream", bad, hold, "Measurements", "id"},
+		{"pack-pattern-vdon-stream", wire, hold, "Wrong", "id"},
+		{"pack-pattern-vdon-stream", wire, hold, "Measurements", "wrong-id"},
+		{"pack-pattern-vdon-stream", wire, direct, "Measurements", "id"},
+	} {
+		if e := run(args, nil, io.Discard); e == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+	if _, e := os.Stat(hold); !os.IsNotExist(e) {
+		t.Fatal("invalid stream published")
+	}
+	res, e := os.ReadDir(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, p := range res {
+		if strings.HasPrefix(p.Name(), ".vindb-") {
+			t.Fatalf("staged file leaked: %s", p.Name())
+		}
+	}
+}
