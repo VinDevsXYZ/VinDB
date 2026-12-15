@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -119,5 +120,28 @@ func TestVDONStreamOverMillion(t *testing.T) {
 	}
 	if lines.Scan() || lines.Err() != nil {
 		t.Fatalf("stream did not finish exactly: %v", lines.Err())
+	}
+}
+
+func TestVDONStreamTextPatterns(t *testing.T) {
+	var source, wire, decoded bytes.Buffer
+	for i := 0; i < 2049; i++ {
+		value := fmt.Sprintf("company/infra/production/region/ap-southeast-1/node-%d has finished ✅", i)
+		if i%17 == 0 {
+			value = fmt.Sprintf("unmatched event %d", i)
+		}
+		fmt.Fprintf(&source, "{\"id\":%d,\"value\":%q}\n", i, value)
+	}
+	if err := run([]string{"encode-vdon-stream", "Runs", "id"}, bytes.NewReader(source.Bytes()), &wire); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(wire.Bytes(), []byte("\n  @text(")) {
+		t.Fatal("stream missed text pattern")
+	}
+	if err := run([]string{"decode-vdon-stream"}, bytes.NewReader(wire.Bytes()), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(decoded.Bytes(), source.Bytes()) {
+		t.Fatal("pattern stream changed ordered input")
 	}
 }

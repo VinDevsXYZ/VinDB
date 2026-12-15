@@ -39,7 +39,7 @@ func encodeVDONStream(in io.Reader, out io.Writer, collection, id string) error 
 			return nil
 		}
 		var payload bytes.Buffer
-		if err := writePositional(&payload, []Input{x}, true); err != nil {
+		if err := writePositionalPatterns(&payload, []Input{x}); err != nil {
 			return err
 		}
 		if payload.Len() > vdonStreamFrameLimit {

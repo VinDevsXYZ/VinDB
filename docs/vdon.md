@@ -67,13 +67,26 @@ Points(id):
 
 The tuples give each column's start, first difference and second difference. This example stores IDs 0 to 7 and heights 10, 13, 18, 25, 34, 45, 58 and 73 before the literal row. It is a data directive, not executable code.
 
-The writer considers independent blocks of up to 1,024 rows and only stores a run if every column is a canonical safe integer, every original value is reproduced exactly, and the directive is shorter than the positional rows. Unmatched blocks are written as ordinary rows. The first implementation does not detect across blocks, compress an individual column of mixed data, or approximate decimals. Negative zero, exponents, large integers, missing cells and null stay literal. The reader rejects out-of-range arithmetic, duplicate IDs, and runs that would exceed the expansion budget. Existing format functions still write their original syntax. Older engines do not read the new directive.
+The writer considers independent blocks of up to 1,024 rows and only stores a run if every column is a canonical safe integer, every original value is reproduced exactly, and the directive is shorter than the positional rows. A block can contain several exact runs separated by ordinary rows, so isolated outliers do not discard the surrounding pattern. Runs do not cross block boundaries, compress an individual column of mixed data, or approximate decimals. Negative zero, exponents, large integers, missing cells and null stay literal. The reader rejects out-of-range arithmetic, duplicate IDs, and runs that would exceed the expansion budget. Existing format functions still write their original syntax. Older engines do not read the new directive.
 
 The text decoder expands the runs. You can pack the result into ordinary indexed VinDB and use the existing random lookup API; the compiled representation is unchanged. This version does not seek directly into a VDON file or store formulas in compiled snapshots.
 
 To compare against positional text on 100,000 synthetic integer records, run `GOMAXPROCS=2 VINDB_SERIES_MATRIX=1 go test -run '^TestVDONSeriesMatrix$' -v -count=1` from `engine`. The benchmark includes a quadratic fixture, alternating quadratic and irregular blocks, and entirely irregular data. It verifies every field byte for byte.
 
 On the [UCI Appliances Energy Prediction dataset](https://archive.ics.uci.edu/dataset/374/appliances-energy-prediction), the complete 19,735-row catalog used 6,601,042 bytes with either writer. Series encoding emitted no formulas for those mixed sensor rows, produced byte-identical literal output, and preserved every numeric token. The timestamp-only projection shrank from 296,065 bytes to 739 bytes. The timestamp labels were parsed as integer seconds on a fixed grid; the original measurements were not rounded or otherwise changed. This projection measures regular timestamps, not compression of the sensor values. Reproduce with `python3 benchmarks/vdon-series-energy.py PATH_TO_ENERGYDATA_COMPLETE.csv` after building the engine. The benchmark pins the source file by SHA-256 and includes [four alternating trials](../benchmarks/performance-candidate-results/vdon-series-energy-m3pro.json).
+
+## Exact text patterns
+
+Use `bin/vindb encode-catalog-patterns < data.json` or
+`formatVDONPatternCatalog(input)` to try arithmetic runs and text patterns.
+For strings that share a prefix or suffix, the writer can store the shared
+text once and write only the changing part on each matching row. A block
+can still contain ordinary strings, nulls and missing values. The writer
+measures the actual savings after dictionary references and keeps literals
+when they are smaller. It does not shorten the data by guessing at it.
+
+The new `@text` directive requires an updated decoder. The original
+`encode-catalog-series` remains compatible with arithmetic-only readers.
 
 ### Large row streams
 
@@ -85,7 +98,7 @@ bin/vindb decode-vdon-stream < measurements.vdonstream > measurements.roundtrip.
 ```
 
 A stream contains bounded, checksummed positional VDON catalogs. Each uses the
-same lossless series encoder as an ordinary catalog. The stream has no fixed
+same exact numeric and text pattern encoder as a pattern catalog. The stream has no fixed
 total row limit. Individual input rows are limited to 1 MiB, and frames hold
 at most 8,192 rows. The decoder validates and writes one frame at a time.
 Number tokens and row order survive the round trip; JSON whitespace and member
