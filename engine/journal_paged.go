@@ -28,21 +28,24 @@ type journalPage struct {
 	Hash   string `json:"sha256"`
 }
 type pagedJournalManifest struct {
-	Setup    journalSetup  `json:"setup"`
-	Revision uint64        `json:"revision"`
-	Pages    []journalPage `json:"pages"`
+	Setup     journalSetup         `json:"setup"`
+	Revision  uint64               `json:"revision"`
+	Pages     []journalPage        `json:"pages"`
+	Secondary []secondaryDirectory `json:"secondary,omitempty"`
 }
 type pagedJournalBase struct {
 	pagedJournalManifest
-	tailStart int64
-	tailBytes int64
-	cached    int
-	raw       []byte
-	keys      []string
-	ends      []int
+	tailStart      int64
+	tailBytes      int64
+	cached         int
+	raw            []byte
+	keys           []string
+	ends           []int
+	secCacheOffset int64
+	secCache       []indexedKey
 }
 
-func openPagedJournalBase(f *os.File, size int64) (*pagedJournalBase, error) {
+func openPagedJournalBase(f *os.File, size int64, indexed bool) (*pagedJournalBase, error) {
 	var h [pagedJournalHeader - 8]byte
 	if _, err := f.ReadAt(h[:], 8); err != nil {
 		return nil, fmt.Errorf("incomplete paged journal header: %w", err)
@@ -66,7 +69,7 @@ func openPagedJournalBase(f *os.File, size int64) (*pagedJournalBase, error) {
 	if err := validateSetup(b.Setup); err != nil {
 		return nil, err
 	}
-	if len(b.Setup.Indexes) != 0 || b.Revision > maxRevision || (b.Revision == 0 && len(b.Pages) != 0) {
+	if b.Revision > maxRevision || (b.Revision == 0 && len(b.Pages) != 0) {
 		return nil, fmt.Errorf("invalid paged journal schema or revision")
 	}
 	end := int64(pagedJournalHeader)
@@ -82,8 +85,8 @@ func openPagedJournalBase(f *os.File, size int64) (*pagedJournalBase, error) {
 		end += int64(p.Size)
 		last = p.Last
 	}
-	if end != int64(off) {
-		return nil, fmt.Errorf("paged journal directory does not cover the record pages")
+	if e := b.validateSecondary(end, int64(off), indexed); e != nil {
+		return nil, e
 	}
 	return b, nil
 }
@@ -233,11 +236,12 @@ func (j *journal) currentRows() (map[string]Record, error) {
 }
 
 func writePagedJournal(dst *os.File, setup journalSetup, revision uint64, rows map[string]Record) error {
-	if len(setup.Indexes) != 0 {
-		return fmt.Errorf("paged journals do not support secondary indexes")
-	}
 	var h [pagedJournalHeader]byte
-	copy(h[:], pagedJournalMagic)
+	magic := pagedJournalMagic
+	if len(setup.Indexes) > 0 {
+		magic = indexedPagedMagic
+	}
+	copy(h[:], magic)
 	if _, err := dst.Write(h[:]); err != nil {
 		return err
 	}
@@ -289,6 +293,9 @@ func writePagedJournal(dst *os.File, setup journalSetup, revision uint64, rows m
 	}
 	if err := flush(); err != nil {
 		return err
+	}
+	if e := writeSecondaryPages(dst, &m, rows, &offset); e != nil {
+		return e
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {

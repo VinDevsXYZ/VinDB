@@ -168,9 +168,6 @@ func rewriteClosedJournal(source, target string, paged bool) (journalCompaction,
 	if err = src.replay(false); err != nil {
 		return result, err
 	}
-	if paged && len(src.setup.Indexes) != 0 {
-		return result, fmt.Errorf("paged journals do not support secondary indexes")
-	}
 	current, err := src.currentRows()
 	if err != nil {
 		return result, err
@@ -194,7 +191,7 @@ func rewriteClosedJournal(source, target string, paged bool) (journalCompaction,
 			return err
 		}
 		if !verified.native || verified.revision != src.revision || verified.setup.Collection != src.setup.Collection || verified.setup.IDField != src.setup.IDField || !slices.Equal(verified.setup.Indexes, src.setup.Indexes) ||
-			len(actual) != len(current) || !reflect.DeepEqual(verified.indexes, src.indexes) {
+			len(actual) != len(current) || (verified.paged == nil && src.paged == nil && !reflect.DeepEqual(verified.indexes, src.indexes)) {
 			return fmt.Errorf("compacted journal verification failed")
 		}
 		for k, old := range current {

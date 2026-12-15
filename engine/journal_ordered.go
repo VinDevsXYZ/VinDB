@@ -129,6 +129,42 @@ func (j *journal) cursorMAC(query []byte, pos []byte) []byte {
 	return m.Sum(nil)
 }
 
+func rangeCursorQuery(q *journalRange) []byte {
+	raw, _ := json.Marshal([]string{q.Field, q.Order, string(q.GT), string(q.GTE), string(q.LT), string(q.LTE)})
+	return raw
+}
+
+func (j *journal) readRangeCursor(query []byte, after string) (int, error) {
+	if after == "" {
+		return 0, nil
+	}
+	bad := fmt.Errorf("invalid or stale range cursor")
+	if len(after) != base64.RawURLEncoding.EncodedLen(8+sha256.Size) || len(j.cursorKey) == 0 {
+		return 0, bad
+	}
+	token, e := base64.RawURLEncoding.Strict().DecodeString(after)
+	if e != nil || len(token) != 8+sha256.Size || !hmac.Equal(token[8:], j.cursorMAC(query, token[:8])) {
+		return 0, bad
+	}
+	n := binary.BigEndian.Uint64(token[:8])
+	if int(n) < 0 || uint64(int(n)) != n {
+		return 0, bad
+	}
+	return int(n), nil
+}
+
+func (j *journal) newRangeCursor(query []byte, pos int) (string, error) {
+	if len(j.cursorKey) == 0 {
+		j.cursorKey = make([]byte, 32)
+		if _, e := rand.Read(j.cursorKey); e != nil {
+			j.cursorKey = nil
+			return "", e
+		}
+	}
+	raw := binary.BigEndian.AppendUint64(nil, uint64(pos))
+	return base64.RawURLEncoding.EncodeToString(append(raw, j.cursorMAC(query, raw)...)), nil
+}
+
 func (j *journal) rangeReply(q *journalRange) (map[string]any, error) {
 	if q == nil {
 		return nil, fmt.Errorf("range options are required")
@@ -157,6 +193,9 @@ func (j *journal) rangeReply(q *journalRange) (map[string]any, error) {
 	if lower.kind != 0 && upper.kind != 0 && lower.kind != upper.kind {
 		return nil, fmt.Errorf("range bounds must have the same type")
 	}
+	if j.paged != nil {
+		return j.pagedRange(q, secondarySpan{lower, upper, includeLower, includeUpper})
+	}
 	presentKind := max(lower.kind, upper.kind)
 	entries := j.orderedEntries(q.Field, table)
 	start := sort.Search(len(entries), func(i int) bool {
@@ -179,21 +218,13 @@ func (j *journal) rangeReply(q *journalRange) (map[string]any, error) {
 		})
 	}
 	total := max(0, end-start)
-	offset := 0
-	query, _ := json.Marshal([]string{q.Field, q.Order, string(q.GT), string(q.GTE), string(q.LT), string(q.LTE)})
-	if q.After != "" {
-		if len(q.After) != base64.RawURLEncoding.EncodedLen(8+sha256.Size) || len(j.cursorKey) == 0 {
-			return nil, fmt.Errorf("invalid or stale range cursor")
-		}
-		token, e := base64.RawURLEncoding.Strict().DecodeString(q.After)
-		if e != nil || len(token) != 8+sha256.Size || !hmac.Equal(token[8:], j.cursorMAC(query, token[:8])) {
-			return nil, fmt.Errorf("invalid or stale range cursor")
-		}
-		n := binary.BigEndian.Uint64(token[:8])
-		if n >= uint64(total) {
-			return nil, fmt.Errorf("invalid or stale range cursor")
-		}
-		offset = int(n)
+	query := rangeCursorQuery(q)
+	offset, e := j.readRangeCursor(query, q.After)
+	if e != nil {
+		return nil, e
+	}
+	if q.After != "" && offset >= total {
+		return nil, fmt.Errorf("invalid or stale range cursor")
 	}
 	stop := min(total, offset+q.Limit)
 	rows := make([]Record, 0, stop-offset)
@@ -216,15 +247,10 @@ func (j *journal) rangeReply(q *journalRange) (map[string]any, error) {
 	}
 	var next any
 	if stop < total {
-		if len(j.cursorKey) == 0 {
-			j.cursorKey = make([]byte, 32)
-			if _, err := rand.Read(j.cursorKey); err != nil {
-				j.cursorKey = nil
-				return nil, err
-			}
+		next, e = j.newRangeCursor(query, stop)
+		if e != nil {
+			return nil, e
 		}
-		pos := binary.BigEndian.AppendUint64(nil, uint64(stop))
-		next = base64.RawURLEncoding.EncodeToString(append(pos, j.cursorMAC(query, pos)...))
 	}
 	return map[string]any{"revision": j.revision, "records": rows, "next": next}, nil
 }

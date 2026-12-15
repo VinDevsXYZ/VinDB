@@ -186,7 +186,7 @@ func (j *journal) replay(repair bool) error {
 		return e
 	}
 	magic := make([]byte, len(journalMagic))
-	if _, e = j.file.ReadAt(magic, 0); e != nil || (string(magic) != journalMagic && string(magic) != nativeJournalMagic && string(magic) != checkpointMagic && string(magic) != pagedJournalMagic) {
+	if _, e = j.file.ReadAt(magic, 0); e != nil || (string(magic) != journalMagic && string(magic) != nativeJournalMagic && string(magic) != checkpointMagic && string(magic) != pagedJournalMagic && string(magic) != indexedPagedMagic) {
 		return fmt.Errorf("invalid journal header")
 	}
 	j.native = string(magic) != journalMagic
@@ -203,15 +203,18 @@ func (j *journal) replay(repair bool) error {
 		}
 		offset += checkpointHeaderSize
 	}
-	if string(magic) == pagedJournalMagic {
+	if string(magic) == pagedJournalMagic || string(magic) == indexedPagedMagic {
 		if j.observe != nil {
 			return fmt.Errorf("paged journal is already native; use page-journal or compact-journal")
 		}
-		j.paged, e = openPagedJournalBase(j.file, st.Size())
+		j.paged, e = openPagedJournalBase(j.file, st.Size(), string(magic) == indexedPagedMagic)
 		if e != nil {
 			return e
 		}
 		j.setup, j.revision = j.paged.Setup, j.paged.Revision
+		for _, field := range j.setup.Indexes {
+			j.indexes[field] = map[string]map[string]struct{}{}
+		}
 		offset, setup = j.paged.tailStart, true
 	}
 	for offset < st.Size() {
@@ -322,10 +325,8 @@ func (j *journal) replay(repair bool) error {
 	if j.paged != nil {
 		j.paged.tailBytes = offset - j.paged.tailStart
 		if !repair {
-			for i := range j.paged.Pages {
-				if _, e = j.paged.load(j.file, i); e != nil {
-					return e
-				}
+			if e = j.paged.verifyIndexes(j.file); e != nil {
+				return e
 			}
 		}
 	}
@@ -385,6 +386,9 @@ func (j *journal) validate(ms []mutation) ([]string, error) {
 	return keys, nil
 }
 func (j *journal) index(k string, r Record, add bool) {
+	if j.paged != nil {
+		return
+	}
 	for field, table := range j.indexes {
 		if raw, ok := r[field]; ok {
 			v, _ := scalarIndex(raw)
@@ -503,6 +507,9 @@ func (j *journal) request(q journalRequest) (map[string]any, error) {
 		}
 		if q.Limit < 1 || q.Limit > 1000 {
 			return nil, fmt.Errorf("limit must be 1 to 1000")
+		}
+		if j.paged != nil {
+			return j.pagedFind(q.Field, v, q.Limit)
 		}
 		keys := make([]string, 0, len(table[v]))
 		for k := range table[v] {

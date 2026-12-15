@@ -111,11 +111,7 @@ test("paged journal: damaged prefix fails full verification, torn tail alone is 
     assert.deepEqual(await readFile(copy),broken);
 }));
 
-test("paged journal rejects named indexes, preserves acknowledged writes and refuses a full tail before writing",()=>fixture(async dir=>{
-    const indexed=join(dir,"indexed.vj"), nowhere=join(dir,"must-not-exist.vj");
-    await createJournal(indexed,{...schema,indexes:["rank"]});
-    await assert.rejects(pageJournal(indexed,nowhere),/secondary indexes/);
-    await assert.rejects(stat(nowhere),{code:"ENOENT"});
+test("paged journal preserves acknowledged writes and refuses a full tail before writing",()=>fixture(async dir=>{
     const src=join(dir,"empty.vj"), dst=join(dir,"paged.vj");
     await createJournal(src,schema);
     await pageJournal(src,dst);
