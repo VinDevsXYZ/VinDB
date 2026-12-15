@@ -188,9 +188,9 @@ export class VinDBJournalError extends Error {
     }
 }
 
-export async function openJournal(path: string, binary?: string, options?: {autoCompact?: boolean}) {
-    const args = ["journal-serve", resolve(path)];
-    if (options?.autoCompact) args.push("--auto-compact");
+type JournalStartup = { ready: true; revision: number; recoveredTailBytes: number };
+
+async function journalConnection<TStartup extends JournalStartup>(args: string[], binary?: string) {
     const child = spawn(executable(binary), args, { stdio: ["pipe", "pipe", "pipe"] });
     const stream = createInterface({ input: child.stdout });
     const lines = stream[Symbol.asyncIterator]();
@@ -218,7 +218,7 @@ export async function openJournal(path: string, binary?: string, options?: {auto
         if (result.error) throw new VinDBJournalError(result.error, result.code);
         return result;
     }
-    let startup: { ready: true; revision: number; recoveredTailBytes: number };
+    let startup: TStartup;
     try {
         startup = await next();
         if (startup.ready !== true) throw new Error("Invalid VinDB journal startup reply");
@@ -245,6 +245,20 @@ export async function openJournal(path: string, binary?: string, options?: {auto
         tail = run.catch(() => {});
         return run;
     }
+    async function close() {
+        if (closed) return exited;
+        closed = true;
+        await tail;
+        child.stdin.end();
+        await exited;
+    }
+    return {startup,request,close};
+}
+
+export async function openJournal(path: string, binary?: string, options?: {autoCompact?: boolean}) {
+    const args = ["journal-serve", resolve(path)];
+    if (options?.autoCompact) args.push("--auto-compact");
+    const {startup,request,close} = await journalConnection<JournalStartup>(args,binary);
     return {
         startup,
         get: (id: string | number) => request<{record:Document | null;revision:number}>({op:"get",id}),
@@ -259,13 +273,50 @@ export async function openJournal(path: string, binary?: string, options?: {auto
             const out = await request<{data:unknown;revision:number}>({op:"export"});
             return {data:unpack(JSON.stringify(out.data)),revision:out.revision};
         },
-        async close() {
-            if (closed) return exited;
-            closed = true;
-            await tail;
-            child.stdin.end();
-            await exited;
+        close,
+    };
+}
+
+export type CatalogChange = { collection: string; changes: readonly JournalChange[] };
+export type CatalogLookup = { collection: string; id: string | number };
+export type CatalogBackupReceipt = { revision: number; sha256: string; bytes: number };
+
+export const createCatalogJournal = (path: string, schema: readonly JournalSchema[], binary?: string) =>
+    command(["journal-catalog-init",resolve(path)], JSON.stringify(schema), binary);
+
+/** Install a verified copy at a fresh path. The caller must fence the old writer. */
+export const restoreCatalogJournal = async (backup: string, destination: string, sha256: string, binary?: string): Promise<CatalogBackupReceipt> =>
+    JSON.parse(await nativeOutput(["journal-catalog-restore",resolve(backup),resolve(destination),sha256],undefined,binary));
+
+export async function openCatalogJournal(path: string, binary?: string) {
+    const {startup,request,close} = await journalConnection<JournalStartup & {collections:string[]}>(["journal-catalog-serve",resolve(path)],binary);
+    const names = new Set(startup.collections);
+    return {
+        startup,
+        collection(collection: string) {
+            if (!names.has(collection)) throw new Error(`Unknown VinDB collection: ${collection}`);
+            return {
+                get: (id: string | number) =>
+                    request<{record:Document | null;revision:number}>({op:"get",collection,id}),
+                getMany: (ids: readonly (string | number)[]) =>
+                    request<{records:(Document | null)[];revision:number}>({op:"getMany",collection,ids}),
+                find: (field: string, value: JournalScalar, limit = 100) =>
+                    request<{records:Document[];total:number;revision:number}>({op:"find",collection,field,value,limit}),
+                range: (field: string, options: JournalRange = {}) =>
+                    request<{records:Document[];revision:number;next:string|null}>({op:"range",collection,range:{...options,field,limit:options.limit??100}}),
+                async export(): Promise<{data:BuildInput;revision:number}> {
+                    const out = await request<{data:unknown;revision:number}>({op:"export",collection});
+                    return {data:unpack(JSON.stringify(out.data)),revision:out.revision};
+                },
+            };
         },
+        getMany: (lookups: readonly CatalogLookup[]) =>
+            request<{records:(Document | null)[];revision:number}>({op:"getAcross",lookups}),
+        commit: (expectedRevision: number, groups: readonly CatalogChange[]) =>
+            request<{revision:number}>({op:"commit",expectedRevision,groups}),
+        backup: (path: string) =>
+            request<CatalogBackupReceipt>({op:"backup",path:resolve(path)}),
+        close,
     };
 }
 

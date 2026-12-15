@@ -553,6 +553,9 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	case "protect", "protect-journal", "protect-compact", "protect-journal-compact", "recover", "check-protected":
 		return protectionCommand(args, out)
 	}
+	if strings.HasPrefix(args[0], "journal-catalog-") {
+		return catalogJournalCommand(args, in, out)
+	}
 	if strings.HasPrefix(args[0], "journal-") {
 		return journalCommand(args, in, out)
 	}
