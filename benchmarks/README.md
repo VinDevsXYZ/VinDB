@@ -77,3 +77,14 @@ The synthetic fixtures cover dense regular IDs, scattered IDs with mostly regula
 The first pilot used P5 from `9eea22f` (the benchmark checkout differs only in benchmark files) and an isolated frozen pattern implementation `0c1063c` with eight active leaves. Both readers ran on the same shared Linux x64 host with a warm OS cache. The [4,097-row run](performance-candidate-results/ordered-leaf-public-4097-linux.json) and the [12,288-row run](performance-candidate-results/ordered-leaf-public-12288-linux.json) completed three alternating-order trials per fixture. At 12,288 rows the new file was 46% smaller for regular, 34% for scattered, 19% for unique and 17% for mixed records (rounded). These sizes include both row and routing data; the unique-data result does not establish discovery of random patterns.
 
 This version did not beat P5 for steady-state latency. With 4,097 rows (five leaves) the median of trial warm field p95s was 44–61 µs across the four pattern workloads versus 2.9–3.9 µs for P5. At 12,288 rows (12 leaves), it was 684–846 µs versus 14.6–17.4 µs. The old pattern cache has eight slots, so even warming the handle leaves misses on the larger fixtures. Both runs verified every result, but neither establishes cache-cold, mutable database, or 200-million-row performance.
+
+The [64-slot candidate run](performance-candidate-results/ordered-leaf-tuned-12288-linux.json) repeats the 12,288-row comparison with commit `0a5ad11`. It keeps the 32 MiB cap on **packed bytes** in the leaf cache, but lets more small leaves fit under that cap. This does not imply the same actual RAM usage. The byte counts stayed the same. End-to-end results through the public read APIs were:
+
+| Fixture | P5 bytes | Pattern bytes | P5 field p95 (µs) | Pattern field p95 (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| Regular | 1,715,156 | 931,600 | 15.85 | 55.96 |
+| Scattered | 1,714,144 | 1,135,622 | 26.22 | 117.10 |
+| Unique | 1,715,156 | 1,395,654 | 17.92 | 68.76 |
+| Mixed | 1,507,615 | 1,246,029 | 14.17 | 58.68 |
+
+In this run pattern file builds were faster, but standalone verification and export were slower. The first verified read after opening was faster, but the native worker took longer to start, so this is not a first-result latency win. The single-field path remains slower than in-process P5. Later changes to other entry points were not part of this comparison.
