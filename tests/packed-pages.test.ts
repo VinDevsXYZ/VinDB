@@ -265,3 +265,25 @@ test("P2 boot read-ahead coalesces physical reads but never retains unverified p
         assert.deepEqual(db.export(),catalog);
     } finally { db.close(); }
 }));
+
+test("P2: independent index views preserve Unicode, number types, and exact batch ordering", () => fixture(async (source, file) => {
+    const keys = ["𐐷-key", "مرحبا", "naïve", "é", "e\u0301", "\ufffd", "42", 42, -42, Number.MAX_SAFE_INTEGER];
+    const records = keys.map((id,i)=>({id, memo:{x:[i,"kept"]}}));
+    await writeFile(source, await formatVDONCatalog([{collection:"Items",idField:"id",records}]));
+    await packPagedVDON(source,file);
+    const db=openPagedSync(file);
+    try {
+        const table=db.collection("Items");
+        const original=[...keys, ...keys.toReversed(), "absent", -Number.MAX_SAFE_INTEGER];
+        const expected=original.map(key=>records.find(row=>row.id===key)??null);
+        for (const strategy of ["input","index"] as const) {
+            const rows=table.findMany(original,{strategy});
+            assert.deepEqual(rows,expected);
+            (rows[0]!.memo as typeof records[0]["memo"]).x[1]="mutated";
+            assert.deepEqual(rows[19],records[0]);
+            assert.equal(table.findUnique("42")!.id,"42");
+            assert.equal(table.findUnique(42)!.id,42);
+        }
+        assert.deepEqual(db.export()[0].records,records);
+    } finally { db.close(); }
+}));

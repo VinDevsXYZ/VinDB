@@ -15,25 +15,29 @@ type Table = {
     index: number;
     prefixes?: Uint32Array;
     fences?: Uint32Array;
-    blocks?: Buffer[];
+    blocks?: DataView[];
     data: number;
     bytes: number;
 };
 const MAX_ROW = 16 << 20;
 const DIGEST = 32;
+const fnvPrime = 16777619;
+const stringID = Math.imul(Math.imul(2166136261 ^ 115, fnvPrime) ^ 58, fnvPrime);
+const numberID = Math.imul(Math.imul(2166136261 ^ 105, fnvPrime) ^ 58, fnvPrime);
 function fingerprint(id: ID) {
     if (!(typeof id === "string" && id.length > 0 || typeof id === "number" && Number.isSafeInteger(id))) {
         throw TypeError("Expected a nonempty string or safe integer ID");
     }
-    const key = (typeof id === "number" ? "i:" : "s:") + id;
-    let h = 2166136261;
+    const numeric = typeof id === "number";
+    const key = numeric ? String(id) : id;
+    let h = numeric ? numberID : stringID;
     for (let i = 0; i < key.length; ++i) {
         const c = key.charCodeAt(i);
         if (c > 127) {
-            for (const byte of Buffer.from(key.slice(i))) h = Math.imul(h ^ byte, 16777619);
+            for (const byte of Buffer.from(key.slice(i))) h = Math.imul(h ^ byte, fnvPrime);
             break;
         }
-        h = Math.imul(h ^ c, 16777619);
+        h = Math.imul(h ^ c, fnvPrime);
     }
     return h >>> 0;
 }
@@ -231,7 +235,7 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
                 fences[j] = boundaries.readUInt32LE(fencePos);
                 if (j && fences[j] < fences[j - 1]) fail("unordered index directory");
             }
-            if (sparse) table.blocks = new Array<Buffer>(blocks);
+            if (sparse) table.blocks = new Array<DataView>(blocks);
         }
         tables.set(name, table);
         cursor = data + size;
@@ -244,10 +248,14 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
     }
     function position(t: Table, entry: number) {
         if (sparse) load(entry, width);
-        cursor = t.data + buf.readUInt32LE(entry + 4 - base);
+        const offset = buf.readUInt32LE(entry + 4 - base);
+        rowBounds(t, offset, paged ? undefined : buf.readUInt32LE(entry + 8));
+    }
+    function rowBounds(t: Table, offset: number, storedLength?: number) {
+        cursor = t.data + offset;
         const limit = t.data + t.bytes;
         let length: number;
-        if (paged) {
+        if (storedLength === undefined) {
             // Canonical unsigned LEB128 length, at most four bytes at 16 MiB.
             if (cursor >= limit) fail("invalid row address");
             if (sparse) load(cursor, Math.min(4, limit - cursor));
@@ -259,19 +267,17 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
                 if (!byte) fail("noncanonical row length");
                 length |= (byte & 127) << shift;
             }
-        } else {
-            length = buf.readUInt32LE(entry + 8);
-        }
+        } else length = storedLength;
         end = cursor + length;
         if (!length || length > MAX_ROW || end > limit) fail("invalid index row length");
     }
     function validateRange(t: Table, first: number, stop: number) {
         let lastHash = first ? t.fences![first / BLOCK - 1] : -1;
         let lastOffset = -1, prefix = 0;
-        const index = buf, start = t.index - base;
+        const index = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), start = t.index - base;
         for (let i = first; i < stop; i++) {
             const entry = start + i * width;
-            const h = index.readUInt32LE(entry), offset = index.readUInt32LE(entry + 4);
+            const h = index.getUint32(entry, true), offset = index.getUint32(entry + 4, true);
             if (first && i === first && h === lastHash) {
                 const prev = t.index + (first - 1) * width;
                 if (entryHash(prev) !== h) fail("invalid collision boundary");
@@ -296,23 +302,26 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             validateRange(t, 0, t.count);
         }
     }
-    // Keep a view of each validated block. Only blocks spanning two pages
-    // need a contiguous copy. Binary search can then stay on one buffer.
+    // Cache a separate view of each validated block. Leave row pages in
+    // the cell decoder's cursor; warming an index no longer thrashes it.
     function selectBlock(t: Table, block: number) {
         const blocks = t.blocks!;
-        const first = block * BLOCK, start = t.index + first * width;
-        if (!blocks[block]) {
+        let view = blocks[block];
+        if (view === undefined) {
+            const first = block * BLOCK, start = t.index + first * width;
             const stop = Math.min(t.count, first + BLOCK), size = (stop - first) * width;
             load(start, size);
-            const view = buf.subarray(start - base, start - base + size);
+            view = new DataView(buf.buffer, buf.byteOffset + start - base, size);
             validateRange(t, first, stop);
             blocks[block] = view;
         }
-        buf = blocks[block];
-        base = start;
+        return view;
     }
     function row(t: Table, entry: number): Document {
         position(t, entry);
+        return materializeRow(t);
+    }
+    function materializeRow(t: Table): Document {
         if (sparse) load(cursor, end - cursor);
         const doc: Document = {};
         for (const key of t.fields) {
@@ -328,29 +337,52 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
         if (!found) throw Error("No such collection: " + name);
         const t: Table = found;
         const idField = t.fields[0];
+        function lowerFence(h: number, lo: number) {
+            const fences = t.fences!;
+            let hi = fences.length;
+            while (lo < hi) {
+                const mid = (lo + hi) >>> 1;
+                if (fences[mid] < h) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
+        function sparseMatch(id: ID, h: number, block: number, view: DataView, offset: number): Document | null {
+            expanded = 0;
+            for (;;) {
+                for (; offset < view.byteLength; offset += 8) {
+                    if (view.getUint32(offset, true) !== h) return null;
+                    rowBounds(t, view.getUint32(offset + 4, true));
+                    const doc = materializeRow(t);
+                    // FNV is only a filter; the typed ID is authoritative.
+                    if (doc[idField] === id) return doc;
+                    if (fingerprint(doc[idField] as ID) !== h) fail("invalid indexed ID");
+                }
+                if (++block === t.fences!.length) return null;
+                view = selectBlock(t, block);
+                offset = 0;
+            }
+        }
+        function lowerSlot(view: DataView, hash: number, lo: number) {
+            let hi = view.byteLength >>> 3;
+            while (lo < hi) {
+                const mid = (lo + hi) >>> 1;
+                if (view.getUint32(mid << 3, true) < hash) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
         function findUnique(id: ID): Document | null {
             check();
             const h = fingerprint(id);
-            let left: number, right: number;
-            if (t.prefixes) {
-                const prefix = h >>> 20;
-                left = t.prefixes[prefix];
-                right = t.prefixes[prefix + 1];
-            } else {
-                // First block whose maximum is >= the target. Equal hashes
-                // can straddle two blocks, so never skip an earlier match.
-                const bounds = t.fences!;
-                let lo = 0, hi = bounds.length;
-                while (lo < hi) {
-                    const mid = (lo + hi) >>> 1;
-                    if (bounds[mid] < h) lo = mid + 1;
-                    else hi = mid;
-                }
-                if (lo === bounds.length) return null;
-                selectBlock(t, lo);
-                left = lo * BLOCK;
-                right = Math.min(left + BLOCK, t.count);
+            if (sparse) {
+                const slot = lowerFence(h, 0);
+                if (slot === t.fences!.length) return null;
+                const view = selectBlock(t, slot);
+                return sparseMatch(id, h, slot, view, lowerSlot(view, h, 0) << 3);
             }
+            const prefix = h >>> 20;
+            let left = t.prefixes![prefix], right = t.prefixes![prefix + 1];
             while (left < right) {
                 const mid = (left + right) >>> 1;
                 if (buf.readUInt32LE(t.index + mid * width - base) < h) left = mid + 1;
@@ -358,14 +390,10 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             }
             expanded = 0;
             for (let i = left; i < t.count; ++i) {
-                if (sparse && i % BLOCK === 0) selectBlock(t, i / BLOCK);
                 const entry = t.index + i * width;
                 if (entryHash(entry) !== h) break;
                 const doc = row(t, entry);
-                // The 32-bit fingerprint is not authoritative. Handle the
-                // collision run deterministically and compare the typed ID.
                 if (doc[idField] === id) return doc;
-                if (sparse && fingerprint(doc[idField] as ID) !== h) fail("invalid indexed ID");
             }
             return null;
         }
@@ -373,12 +401,12 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             check();
             const entries = new Uint32Array(t.count);
             const offsets = new Uint32Array(t.count);
+            let view: DataView | undefined;
             for (let i = 0; i < t.count; ++i) {
-                if (sparse && i % BLOCK === 0) selectBlock(t, i / BLOCK);
-                const entry = t.index + i * width;
-                if (sparse) load(entry, width);
+                if (sparse && i % BLOCK === 0) view = selectBlock(t, i / BLOCK);
                 entries[i] = i;
-                offsets[i] = buf.readUInt32LE(entry + 4 - base);
+                offsets[i] = view ? view.getUint32((i % BLOCK) * width + 4, true)
+                    : buf.readUInt32LE(t.index + i * width + 4 - base);
             }
             entries.sort((a, b) => offsets[a] - offsets[b]);
             const all = new Array<Document>(t.count);
@@ -408,40 +436,17 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             queries.sort((a, b) => a.hash - b.hash);
             const result = new Array<Document | null>(ids.length).fill(null);
             const bounds = t.fences!;
-            let block = -1, lo = 0, hi: number;
+            let block = -1, lo = 0;
+            let view: DataView | undefined;
             for (const {id, slot, hash} of queries) {
                 if (block < 0 || bounds[block] < hash) {
-                    let start = block + 1, stop = bounds.length;
-                    while (start < stop) {
-                        const mid = (start + stop) >>> 1;
-                        if (bounds[mid] < hash) start = mid + 1;
-                        else stop = mid;
-                    }
-                    if (start === bounds.length) break;
-                    block = start;
-                    lo = block * BLOCK;
+                    block = lowerFence(hash, block + 1);
+                    if (block === bounds.length) break;
+                    view = selectBlock(t, block);
+                    lo = 0;
                 }
-                selectBlock(t, block);
-                let left = lo;
-                hi = Math.min((block + 1) * BLOCK, t.count);
-                while (left < hi) {
-                    const mid = (left + hi) >>> 1;
-                    if (buf.readUInt32LE(t.index + mid * width - base) < hash) left = mid + 1;
-                    else hi = mid;
-                }
-                lo = left;
-                expanded = 0;
-                for (let i = left; i < t.count; ++i) {
-                    if (i % BLOCK === 0) selectBlock(t, i / BLOCK);
-                    const entry = t.index + i * width;
-                    if (entryHash(entry) !== hash) break;
-                    const doc = row(t, entry);
-                    if (doc[idField] === id) {
-                        result[slot] = doc;
-                        break;
-                    }
-                    if (fingerprint(doc[idField] as ID) !== hash) fail("invalid indexed ID");
-                }
+                lo = lowerSlot(view!, hash, lo);
+                result[slot] = sparseMatch(id, hash, block, view!, lo << 3);
             }
             return result;
         }
