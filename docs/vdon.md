@@ -74,3 +74,26 @@ The text decoder expands the runs. You can pack the result into ordinary indexed
 To compare against positional text on 100,000 synthetic integer records, run `GOMAXPROCS=2 VINDB_SERIES_MATRIX=1 go test -run '^TestVDONSeriesMatrix$' -v -count=1` from `engine`. The benchmark includes a quadratic fixture, alternating quadratic and irregular blocks, and entirely irregular data. It verifies every field byte for byte.
 
 On the [UCI Appliances Energy Prediction dataset](https://archive.ics.uci.edu/dataset/374/appliances-energy-prediction), the complete 19,735-row catalog used 6,601,042 bytes with either writer. Series encoding emitted no formulas for those mixed sensor rows, produced byte-identical literal output, and preserved every numeric token. The timestamp-only projection shrank from 296,065 bytes to 739 bytes. The timestamp labels were parsed as integer seconds on a fixed grid; the original measurements were not rounded or otherwise changed. This projection measures regular timestamps, not compression of the sensor values. Reproduce with `python3 benchmarks/vdon-series-energy.py PATH_TO_ENERGYDATA_COMPLETE.csv` after building the engine. The benchmark pins the source file by SHA-256 and includes [four alternating trials](../benchmarks/performance-candidate-results/vdon-series-energy-m3pro.json).
+
+### Large row streams
+
+For one ordered stream of NDJSON records, use:
+
+```sh
+bin/vindb encode-vdon-stream Measurements id < measurements.jsonl > measurements.vdonstream
+bin/vindb decode-vdon-stream < measurements.vdonstream > measurements.roundtrip.jsonl
+```
+
+A stream contains bounded, checksummed positional VDON catalogs. Each uses the
+same lossless series encoder as an ordinary catalog. The stream has no fixed
+total row limit. Individual input rows are limited to 1 MiB, and frames hold
+at most 8,192 rows. The decoder validates and writes one frame at a time.
+Number tokens and row order survive the round trip; JSON whitespace and member
+order need not. A repeated ID starts a new frame, so the stream can carry
+repeated IDs but does **not** enforce database-wide uniqueness.
+
+This is a sequential interchange format, not an indexed VinDB snapshot or a
+drop-in input to `decode-catalog`. A footer detects truncation or reordered
+frames, but the decoder can emit earlier verified rows before finding a later
+error. Treat output as complete only when the command exits successfully. The
+checksums detect corruption; they do not authenticate the sender.
