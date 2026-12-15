@@ -177,3 +177,96 @@ func TestAutoCompactRejectsAliasedJournals(t *testing.T) {
 		t.Fatal("enabled after rejecting an alias")
 	}
 }
+
+func TestAutoCompactFilesystemFailures(t *testing.T) {
+	tests := []struct {
+		name          string
+		err           error
+		newGeneration bool
+		inject        func(*compactIO)
+	}{
+		{"partial write, no space", syscall.ENOSPC, false, func(o *compactIO) {
+			o.write = func(f *os.File, _ journalSetup, _ uint64, _ map[string]Record) error {
+				if _, e := f.WriteString(indexedPagedMagic + "incomplete"); e != nil {
+					return e
+				}
+				return syscall.ENOSPC
+			}
+		}},
+		{"file sync I/O error", syscall.EIO, false, func(o *compactIO) {
+			o.syncFile = func(*os.File) error { return syscall.EIO }
+		}},
+		{"rename refused", syscall.EACCES, false, func(o *compactIO) {
+			o.publish = func(string, string) error { return syscall.EACCES }
+		}},
+		{"directory sync I/O error", syscall.EIO, true, func(o *compactIO) {
+			o.syncParent = func(string) error { return syscall.EIO }
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := autoCompactFixture(t)
+			j, err := openJournal(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { j.file.Close() }()
+			if err = j.enableAutoCompact(path); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := j.snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ops := realCompactIO()
+			tc.inject(&ops)
+			err = j.compactOwnedJournalWith(ops, nil)
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("wrong error: %v", err)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || reflect.DeepEqual(before, after) == tc.newGeneration {
+				t.Fatalf("wrong generation after error: %v", err)
+			}
+			if j.poisoned != tc.newGeneration {
+				t.Fatal("wrong owner state")
+			}
+			if matches, e := filepath.Glob(filepath.Join(filepath.Dir(path), ".vindb-rotate-*")); e != nil || len(matches) != 0 {
+				t.Fatalf("orphaned staging file after a reported error: %v %v", matches, e)
+			}
+			if other, e := openJournal(path); e == nil {
+				other.file.Close()
+				t.Fatal("owner lock lost")
+			}
+			if tc.newGeneration {
+				rev := j.revision
+				if e := j.transact(&rev, []mutation{{Delete: json.RawMessage(`"a"`)}}); e == nil {
+					t.Fatal("uncertain owner continued writing")
+				}
+			}
+			if err = j.file.Close(); err != nil {
+				t.Fatal(err)
+			}
+			j, err = openJournal(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := j.snapshot()
+			if err != nil || j.revision != 2 || !reflect.DeepEqual(got, want) {
+				t.Fatalf("reopened with different data: %v", err)
+			}
+			reply, err := j.request(journalRequest{Op: "find", Field: "rank", Value: json.RawMessage("2"), Limit: 5})
+			if err != nil || reply["total"] != 1 {
+				t.Fatalf("reopened with incorrect index: %v %v", reply, err)
+			}
+			rev := j.revision
+			if err = j.transact(&rev, []mutation{{Delete: json.RawMessage(`"b"`)}}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

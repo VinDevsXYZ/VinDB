@@ -57,9 +57,24 @@ func ownedCompactSource(f *os.File, path string) (os.FileInfo, error) {
 	return named, nil
 }
 
+type compactIO struct {
+	write      func(*os.File, journalSetup, uint64, map[string]Record) error
+	syncFile   func(*os.File) error
+	publish    func(string, string) error
+	syncParent func(string) error
+}
+
+func realCompactIO() compactIO {
+	return compactIO{writePagedJournal, syncJournal, os.Rename, syncDir}
+}
+
+func (j *journal) compactOwnedJournal(atPhase func(string) error) error {
+	return j.compactOwnedJournalWith(realCompactIO(), atPhase)
+}
+
 // Build and verify a full copy while the old exclusive lock still holds.
 // The staged inode is also locked before its name can become current.
-func (j *journal) compactOwnedJournal(atPhase func(string) error) error {
+func (j *journal) compactOwnedJournalWith(ops compactIO, atPhase func(string) error) error {
 	runPhase := func(phase string) error {
 		if atPhase != nil {
 			return atPhase(phase)
@@ -102,8 +117,8 @@ func (j *journal) compactOwnedJournal(atPhase func(string) error) error {
 	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return err
 	}
-	if err = writePagedJournal(f, src.setup, src.revision, records); err != nil {
-		return err
+	if err = ops.write(f, src.setup, src.revision, records); err != nil {
+		return fmt.Errorf("write compacted journal: %w", err)
 	}
 	next, err := verifyCompactedJournal(f, src, records)
 	if err != nil {
@@ -112,8 +127,8 @@ func (j *journal) compactOwnedJournal(atPhase func(string) error) error {
 	if err = runPhase("before-file-sync"); err != nil {
 		return err
 	}
-	if err = syncJournal(f); err != nil {
-		return err
+	if err = ops.syncFile(f); err != nil {
+		return fmt.Errorf("sync compacted journal: %w", err)
 	}
 	if err = runPhase("after-file-sync"); err != nil {
 		return err
@@ -125,8 +140,8 @@ func (j *journal) compactOwnedJournal(atPhase func(string) error) error {
 	if initial.Size() != current.Size() || !initial.ModTime().Equal(current.ModTime()) {
 		return fmt.Errorf("journal changed during auto compaction")
 	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
+	if err = ops.publish(f.Name(), path); err != nil {
+		return fmt.Errorf("publish compacted journal: %w", err)
 	}
 	// From here on the new inode is current. Even on failure, hold its lock
 	// until the poisoned owner exits and never append through the old file.
@@ -136,7 +151,7 @@ func (j *journal) compactOwnedJournal(atPhase func(string) error) error {
 	keep = true
 	defer old.Close()
 	if err = runPhase("after-rename"); err == nil {
-		err = syncDir(filepath.Dir(path))
+		err = ops.syncParent(filepath.Dir(path))
 	}
 	if err == nil {
 		err = runPhase("after-directory-sync")
