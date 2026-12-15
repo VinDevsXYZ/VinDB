@@ -129,6 +129,63 @@ func (b *packBuffer) value(v any, depth int) error {
 	return nil
 }
 
+// rawValue avoids allocating a decoder and generic Go value for common
+// scalar fields. Only unequivocally plain scalars take this path; escaped
+// strings and nested values still use the exact same typed encoder.
+func (b *packBuffer) rawValue(data []byte) error {
+	switch {
+	case len(data) == 4 && string(data) == "null":
+		b.tag(pNull)
+		return nil
+	case len(data) == 4 && string(data) == "true":
+		b.tag(pTrue)
+		return nil
+	case len(data) == 5 && string(data) == "false":
+		b.tag(pFalse)
+		return nil
+	case len(data) >= 2 && data[0] == '"' && data[len(data)-1] == '"':
+		var plain = true
+		for _, c := range data[1 : len(data)-1] {
+			if c == '\\' || c == '"' || c < 0x20 || c >= 0x80 {
+				plain = false
+				break
+			}
+		}
+		if plain {
+			if len(data)+3 > maxRow {
+				return fmt.Errorf("packed value too large")
+			}
+			b.tag(pString)
+			b.u32(len(data) - 2)
+			*b = append(*b, data[1:len(data)-1]...)
+			return nil
+		}
+	case len(data) > 0 && len(data) <= 10 && (len(data) == 1 || data[0] != '0'):
+		var n uint64
+		var digit = true
+		for _, ch := range data {
+			if ch < '0' || ch > '9' {
+				digit = false
+				break
+			}
+			n = n*10 + uint64(ch-'0')
+		}
+		if digit && n <= math.MaxUint32 {
+			b.tag(pUint)
+			b.u32(int(n))
+			return nil
+		}
+	}
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		return err
+	}
+	return b.value(v, 0)
+}
+
+type packCell struct{ start, size uint32 }
 type packedIndexEntry struct {
 	hash                   uint32
 	offset, length, prefix int
@@ -136,8 +193,9 @@ type packedIndexEntry struct {
 type packTable struct {
 	name   string
 	fields []string
-	rows   [][]packBuffer
-	keys   []string
+	cells  []packCell
+	data   packBuffer
+	hashes []uint32
 }
 
 func encodePacked(all []Input) ([]byte, error) {
@@ -179,8 +237,12 @@ func encodePackedVersion(all []Input, paged bool) ([]byte, error) {
 			return nil, fmt.Errorf("packed table exceeds field or cell limit")
 		}
 		sort.Strings(fields[1:])
-		t := packTable{name: x.Collection, fields: fields}
-		ids := map[string]bool{}
+		t := packTable{
+			name: x.Collection, fields: fields,
+			cells:  make([]packCell, 0, len(fields)*len(x.Records)),
+			hashes: make([]uint32, 0, len(x.Records)),
+		}
+		ids := make(map[string]bool, len(x.Records))
 		for _, r := range x.Records {
 			key, e := recordKey(r[x.IDField])
 			if e != nil {
@@ -190,28 +252,29 @@ func encodePackedVersion(all []Input, paged bool) ([]byte, error) {
 				return nil, fmt.Errorf("duplicate record ID")
 			}
 			ids[key] = true
-			t.keys = append(t.keys, key)
-			cells := make([]packBuffer, len(fields))
+			t.hashes = append(t.hashes, packedHash(key))
 			size := 0
 			for col, field := range fields {
 				data, ok := r[field]
 				if !ok {
+					t.cells = append(t.cells, packCell{})
 					size++
 					continue
 				}
-				var v any
-				dec := json.NewDecoder(bytes.NewReader(data))
-				dec.UseNumber()
-				if e = dec.Decode(&v); e != nil {
+				var value packBuffer
+				pos := len(t.data)
+				// Borrow spare capacity, without exposing the earlier encoded data
+				// to the scalar encoder's per-cell size limit.
+				value = t.data[pos:pos]
+				if e = value.rawValue(data); e != nil {
 					return nil, e
 				}
-				if e = cells[col].value(v, 0); e != nil {
-					return nil, e
-				}
-				cell := cells[col]
-				size += len(cell)
-				if col > 0 && len(cell) > 5 && len(cell) <= 1024 {
-					counts[string(cell)]++
+				// If append moved the cell, extend the arena separately.
+				t.data = append(t.data, value...)
+				t.cells = append(t.cells, packCell{uint32(pos), uint32(len(value))})
+				size += len(value)
+				if col > 0 && len(value) > 5 && len(value) <= 1024 {
+					counts[string(value)]++
 				}
 			}
 			if size > maxRow {
@@ -221,7 +284,6 @@ func encodePackedVersion(all []Input, paged bool) ([]byte, error) {
 			if total > packLimit {
 				return nil, fmt.Errorf("expanded catalog exceeds 256 MiB")
 			}
-			t.rows = append(t.rows, cells)
 		}
 		tables = append(tables, t)
 	}
@@ -258,33 +320,43 @@ func encodePackedVersion(all []Input, paged bool) ([]byte, error) {
 		for _, key := range t.fields {
 			b.text(key)
 		}
-		b.u32(len(t.rows))
+		nRows := len(t.hashes)
+		b.u32(nRows)
 		lengthAt := len(b)
 		b.u32(0)
 		indexAt := len(b)
-		b = append(b, make([]byte, len(t.rows)*width)...)
+		b = append(b, make([]byte, nRows*width)...)
 		start := len(b)
-		entries := make([]packedIndexEntry, len(t.rows))
-		for i, cells := range t.rows {
-			offset := len(b)
-			size := 0
-			for col, c := range cells {
-				if c == nil {
-					cells[col] = packBuffer{pMissing}
-				} else if col > 0 && len(c) > 5 && len(c) <= 1024 {
-					if ref, ok := refs[string(c)]; ok {
-						cells[col] = ref
+		entries := make([]packedIndexEntry, nRows)
+		row := make([]packBuffer, len(t.fields))
+		for i, h := range t.hashes {
+			offset, size := len(b), 0
+			for col, c := range t.cells[i*len(row) : (i+1)*len(row)] {
+				if c.size == 0 {
+					row[col] = nil
+					size++
+					continue
+				}
+				v := t.data[c.start : c.start+c.size]
+				if col > 0 && c.size > 5 && c.size <= 1024 {
+					if ref, ok := refs[string(v)]; ok {
+						v = ref
 					}
 				}
-				size += len(cells[col])
+				row[col] = v
+				size += len(v)
 			}
 			if paged {
 				b = binary.AppendUvarint(b, uint64(size))
 			}
-			for _, cell := range cells {
-				b = append(b, cell...)
+			for _, cell := range row {
+				if cell == nil {
+					b.tag(pMissing)
+				} else {
+					b = append(b, cell...)
+				}
 			}
-			entries[i] = packedIndexEntry{hash: packedHash(t.keys[i]), offset: offset - start, length: size}
+			entries[i] = packedIndexEntry{hash: h, offset: offset - start, length: size}
 			if len(b) > packLimit-sha256.Size {
 				return nil, fmt.Errorf("packed snapshot exceeds 256 MiB")
 			}
@@ -485,7 +557,79 @@ func (r *packedCursor) value(depth int, dict []json.RawMessage) (json.RawMessage
 	return nil, fmt.Errorf("unsupported packed value tag")
 }
 
+// measureValue validates one staged cell without allocating a JSON copy
+// for common scalars. Complex values still use the original full decoder.
+func (r *packedCursor) measureValue(dict []json.RawMessage) (int, error) {
+	if len(r.rest) == 0 {
+		return 0, fmt.Errorf("missing packed value tag")
+	}
+	tag := r.rest[0]
+	switch tag {
+	case pMissing:
+		r.rest = r.rest[1:]
+		return 0, nil
+	case pNull, pTrue, pFalse:
+		r.rest = r.rest[1:]
+		if tag == pFalse {
+			return 5, nil
+		}
+		return 4, nil
+	case pUint:
+		r.rest = r.rest[1:]
+		b, err := r.take(4)
+		if err != nil {
+			return 0, err
+		}
+		v := binary.LittleEndian.Uint32(b)
+		n := 1
+		for v >= 10 {
+			n++
+			v /= 10
+		}
+		return n, nil
+	case pRef:
+		r.rest = r.rest[1:]
+		n, err := r.n(len(dict) - 1)
+		if err != nil {
+			return 0, err
+		}
+		return len(dict[n]), nil
+	case pString:
+		r.rest = r.rest[1:]
+		n, err := r.n(maxRow)
+		if err != nil {
+			return 0, err
+		}
+		b, err := r.take(n)
+		if err != nil || !utf8.Valid(b) {
+			return 0, fmt.Errorf("invalid packed text")
+		}
+		// Count the bytes produced by encoding/json's string escapes.
+		size := n + 2
+		for i, c := range b {
+			switch {
+			case c == '"' || c == '\\' || c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t':
+				size++
+			case c < 0x20 || c == '<' || c == '>' || c == '&':
+				size += 5
+			case c == 0xe2 && i+2 < len(b) && b[i+1] == 0x80 && (b[i+2] == 0xa8 || b[i+2] == 0xa9):
+				size += 3
+			}
+		}
+		return size, nil
+	default:
+		decoded, err := r.value(0, dict)
+		return len(decoded), err
+	}
+}
+
 func decodePacked(data []byte) ([]Input, error) {
+	return walkPacked(data, true)
+}
+
+// walkPacked checks exactly the same index coverage, cells and key hashes
+// when used on a staged file, but need not retain its reconstructed records.
+func walkPacked(data []byte, collect bool) ([]Input, error) {
 	var body, fences []byte
 	compressed := len(data) >= 8 && string(data[:8]) == packCompressedMagic
 	paged := compressed || (len(data) >= 8 && string(data[:8]) == packPagedMagic)
@@ -608,8 +752,11 @@ func decodePacked(data []byte) ([]Input, error) {
 			entries[j] = v
 		}
 		sort.Slice(entries, func(a, b int) bool { return entries[a].offset < entries[b].offset })
-		items := make([]Record, n)
-		ids := map[string]bool{}
+		var items []Record
+		if collect {
+			items = make([]Record, n)
+		}
+		ids := make(map[string]bool, n)
 		offset := 0
 		for j, v := range entries {
 			if v.offset != offset {
@@ -618,16 +765,33 @@ func decodePacked(data []byte) ([]Input, error) {
 			offset += v.prefix
 			row := packedCursor{rows[offset : offset+v.length]}
 			offset += v.length
-			item := Record{}
-			for _, field := range fields {
-				data, e := row.value(0, dict)
-				if e != nil {
-					return nil, e
+			var item Record
+			if collect {
+				item = make(Record, len(fields))
+			}
+			var id json.RawMessage
+			for col, field := range fields {
+				var bytes int
+				if collect || col == 0 {
+					raw, err := row.value(0, dict)
+					if err != nil {
+						return nil, err
+					}
+					bytes = len(raw)
+					if collect && raw != nil {
+						item[field] = raw
+					}
+					if col == 0 {
+						id = raw
+					}
+				} else {
+					var err error
+					bytes, err = row.measureValue(dict)
+					if err != nil {
+						return nil, err
+					}
 				}
-				if data != nil {
-					item[field] = data
-					expanded += len(data)
-				}
+				expanded += bytes
 				if expanded > packLimit*2 {
 					return nil, fmt.Errorf("packed expansion limit")
 				}
@@ -635,12 +799,14 @@ func decodePacked(data []byte) ([]Input, error) {
 			if len(row.rest) != 0 {
 				return nil, fmt.Errorf("unused row bytes")
 			}
-			key, e := recordKey(item[fields[0]])
+			key, e := recordKey(id)
 			if e != nil || ids[key] || packedHash(key) != v.hash {
 				return nil, fmt.Errorf("invalid or duplicate packed ID")
 			}
 			ids[key] = true
-			items[j] = item
+			if collect {
+				items[j] = item
+			}
 		}
 		if offset != len(rows) {
 			return nil, fmt.Errorf("unindexed packed row bytes")
@@ -655,7 +821,7 @@ func decodePacked(data []byte) ([]Input, error) {
 
 func packedCommand(args []string, out io.Writer) error {
 	if (args[0] == "verify-packed" && len(args) != 2) || (args[0] != "verify-packed" && len(args) != 3) {
-		return fmt.Errorf("usage: vindb pack|pack-paged|compress-paged|expand-paged|unpack INPUT NEW_FILE, or verify-packed FILE")
+		return fmt.Errorf("usage: vindb pack|pack-paged|pack-json-paged|compress-paged|expand-paged|unpack INPUT NEW_FILE, or verify-packed FILE")
 	}
 	src, e := os.OpenFile(args[1], os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
@@ -676,18 +842,33 @@ func packedCommand(args []string, out io.Writer) error {
 	if len(data) > packLimit || int64(len(data)) != st.Size() {
 		return fmt.Errorf("source changed or too large")
 	}
-	if args[0] == "pack" || args[0] == "pack-paged" || args[0] == "compress-paged" || args[0] == "expand-paged" {
+	if args[0] == "pack" || args[0] == "pack-paged" || args[0] == "pack-json-paged" || args[0] == "compress-paged" || args[0] == "expand-paged" {
 		var encoded []byte
 		if args[0] == "compress-paged" {
 			encoded, e = compressPaged(data)
 		} else if args[0] == "expand-paged" {
 			encoded, e = decompressPaged(data)
 		} else {
-			catalog, parseErr := readCatalog(bytes.NewReader(data))
-			if parseErr != nil {
-				return parseErr
+			var catalog []Input
+			if args[0] == "pack-json-paged" {
+				if !utf8.Valid(data) {
+					return fmt.Errorf("invalid UTF-8")
+				}
+				e = json.Unmarshal(data, &catalog)
+				if e == nil {
+					for _, collection := range catalog {
+						if collection.Records == nil {
+							return fmt.Errorf("expected a records array in every JSON collection")
+						}
+					}
+				}
+			} else {
+				catalog, e = readCatalog(bytes.NewReader(data))
 			}
-			encoded, e = encodePackedVersion(catalog, args[0] == "pack-paged")
+			if e != nil {
+				return e
+			}
+			encoded, e = encodePackedVersion(catalog, args[0] != "pack")
 		}
 		if e != nil {
 			return e
@@ -703,7 +884,7 @@ func packedCommand(args []string, out io.Writer) error {
 			if !bytes.Equal(staged, encoded) {
 				return fmt.Errorf("staged snapshot changed")
 			}
-			_, e := decodePacked(staged)
+			_, e := walkPacked(staged, false)
 			return e
 		})
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -36,5 +37,33 @@ func TestPackedCoverageAfterReseal(t *testing.T) {
 		if _, e = decodePacked(broken); e == nil {
 			t.Fatal("invalid layout accepted after recomputing digest")
 		}
+		if _, e = walkPacked(broken, false); e == nil {
+			t.Fatal("staged verification accepted invalid layout")
+		}
 	}
+}
+
+func FuzzPackedMeasureValue(f *testing.F) {
+	for _, sample := range []string{string([]byte{pMissing}), string([]byte{pTrue}), "plain text", "😀\u2028\u2029<>\r\n\t\b\f\u0000", "\x00"} {
+		f.Add([]byte(sample), false)
+		f.Add([]byte(sample), true)
+	}
+	f.Fuzz(func(t *testing.T, data []byte, asString bool) {
+		if len(data) > 1024 {
+			return
+		}
+		if asString {
+			var b packBuffer
+			b.tag(pString)
+			b.text(string(data))
+			data = b
+		}
+		dict := []json.RawMessage{json.RawMessage("true")}
+		a, b := packedCursor{data}, packedCursor{data}
+		v, err := a.value(0, dict)
+		got, measureErr := b.measureValue(dict)
+		if (err != nil) != (measureErr != nil) || err == nil && (got != len(v) || len(a.rest) != len(b.rest)) {
+			t.Fatalf("staged and full decode disagreed for %x: measured %d, %v; full %d, %v", data, got, measureErr, len(v), err)
+		}
+	})
 }

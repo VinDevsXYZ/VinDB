@@ -407,6 +407,9 @@ export const packVDON = (source: string, destination: string, binary?: string) =
 /** Compile a new page-verified P2 snapshot for openPagedSync or eager readers. */
 export const packPagedVDON = (source: string, destination: string, binary?: string) =>
     command(["pack-paged", resolve(source), resolve(destination)], undefined, binary);
+/** Compile a JSON catalog directly, without writing or reading VDON text. */
+export const packPagedJSON = (source: string, destination: string, binary?: string) =>
+    command(["pack-json-paged", resolve(source), resolve(destination)], undefined, binary);
 /** Opt-in page compression. Output is new and directly queryable; source is untouched. */
 export const compressPagedVDON = (source: string, destination: string, binary?: string) =>
     command(["compress-paged", resolve(source), resolve(destination)], undefined, binary);

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { openPacked, openPackedBytes, packVDON, parseVDONCatalog, unpackVDON, verifyPacked, protectFile, recoverFile } from "../src/api.ts";
+import { openPacked, openPackedBytes, packVDON, packPagedVDON, packPagedJSON, parseVDONCatalog, unpackVDON, verifyPacked, protectFile, recoverFile } from "../src/api.ts";
 
 async function fixture(fn:(dir:string)=>Promise<void>){
     const root=await mkdtemp(join(tmpdir(),"vindb-packed-"));
@@ -140,4 +140,34 @@ test("ambiguous or unsafe input never publishes",()=>fixture(async root=>{
         await assert.rejects(packVDON(input,packed));
         await assert.rejects(stat(packed),/ENOENT/);
     }
+}));
+
+test("direct JSON-to-P2 compilation preserves contents and exact input spellings",()=>fixture(async root=>{
+    const vdon=join(root,"catalog.vdon"), json=join(root,"catalog.json");
+    const legacy=join(root,"legacy.vindb"), direct=join(root,"direct.vindb");
+    await writeFile(vdon,source);
+    const data=await parseVDONCatalog(source);
+    // P2 keeps a decimal's lexical spelling. Match the source's exponent
+    // spelling for the byte comparison; separately exercise ordinary JSON.
+    await writeFile(json,JSON.stringify(data).replace("-0.000015","-1.5e-5"));
+    await packPagedVDON(vdon,legacy);
+    await packPagedJSON(json,direct);
+    const a=await readFile(legacy), b=await readFile(direct);
+    assert.equal(a.subarray(0,8).toString(),"VINDBP2\n");
+    assert.deepEqual(b,a);
+    const snap=await openPacked(direct);
+    try{assert.deepEqual(snap.export(),data);}finally{snap.close();}
+    await assert.rejects(packPagedJSON(json,direct),/file exists/);
+    const rewritten=join(root,"rewritten.vindb");
+    await writeFile(json,JSON.stringify(data));
+    await packPagedJSON(json,rewritten);
+    const equivalent=await openPacked(rewritten);
+    try{assert.deepEqual(equivalent.export(),data);}finally{equivalent.close();}
+    await writeFile(json,'[{"collection":"Empty","idField":"id"}]');
+    const bad=join(root,"bad.vindb");
+    await assert.rejects(packPagedJSON(json,bad),/records array/);
+    await assert.rejects(stat(bad),/ENOENT/);
+    await writeFile(json,'[{"collection":"Duplicate","idField":"id","records":[{"id":1},{"id":1}]}]');
+    await assert.rejects(packPagedJSON(json,bad),/duplicate record ID/);
+    await assert.rejects(stat(bad),/ENOENT/);
 }));
