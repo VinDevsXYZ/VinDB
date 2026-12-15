@@ -83,7 +83,7 @@ export function openLargeReader(path:string, limit=8, fingerprint:(id:ID)=>numbe
     const fd=openSync(path,constants.O_RDONLY|constants.O_NONBLOCK);
     try {
         const manifest=readManifest(fd);
-        const cache=new Map<number,Resource>();
+        const cache=new Map<number,{reader:Resource; table:ReturnType<Resource["collection"]>}>();
         let closed=false,segmentOpens=0;
         const check=()=>{if(closed)throw Error("VinDB large snapshot reader closed");};
         function part(i:number){
@@ -92,29 +92,30 @@ export function openLargeReader(path:string, limit=8, fingerprint:(id:ID)=>numbe
             if(h){
                 cache.delete(i);
                 cache.set(i,h);
-                return h;
+                return h.table;
             }
             const meta=manifest.parts[i];
             if(!meta.size) return undefined;
-            h=openPart(fd,meta.offset,meta.size,meta.root);
+            const reader=openPart(fd,meta.offset,meta.size,meta.root);
             try {
-                if(h.collections.length!==1||h.collections[0]!==manifest.collection) fail("large segment collection mismatch");
-                const c=h.collection(manifest.collection);
-                if(c.idField!==manifest.idField||c.count!==meta.rows) fail("large segment schema or row count mismatch");
-            }catch(e){h.close();throw e;}
+                if(reader.collections.length!==1||reader.collections[0]!==manifest.collection) fail("large segment collection mismatch");
+                const table=reader.collection(manifest.collection);
+                if(table.idField!==manifest.idField||table.count!==meta.rows) fail("large segment schema or row count mismatch");
+                h={reader,table};
+            }catch(e){reader.close();throw e;}
             segmentOpens++;
             cache.set(i,h);
             if(cache.size>limit){
                 const earliest=cache.keys().next().value!;
-                cache.get(earliest)!.close();
+                cache.get(earliest)!.reader.close();
                 cache.delete(earliest);
             }
-            return h;
+            return h.table;
         }
         function findUnique(id:ID){
             check();
             const i=route(fingerprint(id),manifest.bits);
-            return part(i)?.collection(manifest.collection).findUnique(id)??null;
+            return part(i)?.findUnique(id)??null;
         }
         function findMany(ids: readonly ID[],options?:Strategy){
             check();
@@ -131,7 +132,7 @@ export function openLargeReader(path:string, limit=8, fingerprint:(id:ID)=>numbe
             }
             const output=new Array<Document|null>(ids.length).fill(null);
             for(const [i,group] of grouped){
-                const found=part(i)?.collection(manifest.collection).findMany(group.ids,options);
+                const found=part(i)?.findMany(group.ids,options);
                 if(found) for(let j=0;j<found.length;j++) output[group.slots[j]]=found[j];
             }
             return output;
@@ -140,7 +141,7 @@ export function openLargeReader(path:string, limit=8, fingerprint:(id:ID)=>numbe
             for(let i=0;i<manifest.parts.length;i++){
                 const segment=part(i);
                 if(!segment)continue;
-                for(const record of segment.collection(manifest.collection).records()){
+                for(const record of segment.records()){
                     check();
                     if(route(fingerprint(record[manifest.idField] as ID),manifest.bits)!==i)
                         fail("record routed outside large segment");
@@ -158,7 +159,7 @@ export function openLargeReader(path:string, limit=8, fingerprint:(id:ID)=>numbe
             close(){
                 if(closed)return;
                 closed=true;
-                try { for(const h of cache.values()) h.close(); }
+                try { for(const h of cache.values()) h.reader.close(); }
                 finally { cache.clear();closeSync(fd); }
             },
         };

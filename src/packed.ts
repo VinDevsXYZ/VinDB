@@ -272,10 +272,15 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
         if (boundaries) {
             const blocks = Math.ceil(count / BLOCK);
             if (fencePos + blocks * 4 > boundaries.length) fail("truncated index directory");
-            const fences = table.fences = new Uint32Array(blocks);
-            for (let j = 0; j < blocks; j++, fencePos += 4) {
-                fences[j] = boundaries.readUInt32LE(fencePos);
-                if (j && fences[j] < fences[j - 1]) fail("unordered index directory");
+            if (sparse?.segmentFences && nTables === 1) {
+                table.fences = sparse.segmentFences;
+                fencePos += blocks * 4;
+            } else {
+                const fences = table.fences = new Uint32Array(blocks);
+                for (let j = 0; j < blocks; j++, fencePos += 4) {
+                    fences[j] = boundaries.readUInt32LE(fencePos);
+                    if (j && fences[j] < fences[j - 1]) fail("unordered index directory");
+                }
             }
             if (sparse) table.blocks = new Array<DataView>(blocks);
             if (sparse?.bounded) table.recent = [];

@@ -3,6 +3,9 @@
 import { hash } from "node:crypto";
 import { constants, openSync, closeSync, readSync, fstatSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
+import { endianness } from "node:os";
+
+const LITTLE_ENDIAN = endianness() === "LE";
 
 export const LIMIT = 256 << 20;
 export const MAX_ROWS = 1_000_000;
@@ -166,7 +169,19 @@ export function readPagesMetadata(fd: number, size: number, start: number, expec
     header.copy(manifest);
     readAt(fd, manifest, start, header.length, countRead);
     if (expectedRoot && !expectedRoot.equals(manifest.subarray(info.manifestBytes - DIGEST))) fail("large segment manifest mismatch");
-    return { info, bounded, start, verified: verifyManifest(manifest, info), readCalls, bytesRead };
+    const verified = verifyManifest(manifest, info);
+    // A P5 segment contains a single table. Its block fences are already
+    // authenticated by the P4 manifest hash pinned in the P5 directory.
+    // Keep a view, not another allocation, and check ordering only once.
+    // Other readers (and big-endian machines) still decode fields explicitly.
+    let segmentFences: Uint32Array | undefined;
+    if (bounded && LITTLE_ENDIAN) {
+        const f = verified.fences;
+        segmentFences = new Uint32Array(f.buffer, f.byteOffset, f.byteLength / 4);
+        for (let i = 1; i < segmentFences.length; i++)
+            if (segmentFences[i] < segmentFences[i - 1]) fail("unordered index directory");
+    }
+    return { info, bounded, start, verified, readCalls, bytesRead, segmentFences };
 }
 
 type PagesMetadata = ReturnType<typeof readPagesMetadata>;
@@ -231,7 +246,7 @@ export function openVerifiedPages(fd: number, metadata: PagesMetadata, dictionar
         return b;
     }
     return {
-        fences, dictionary, size: info.bodyBytes, page, bounded,
+        fences, dictionary, size: info.bodyBytes, page, bounded, segmentFences: metadata.segmentFences,
         dictionaryPhase(active: boolean) {
             inDictionary = active;
             if (!active) speculative = undefined;

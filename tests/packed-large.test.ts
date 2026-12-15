@@ -218,3 +218,55 @@ test("evicted segment reuses only its verified manifest and rechecks changed bod
         assert.equal(db.stats().manifestCacheBytes,0);
     }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test("large segment accepts equal block fences for colliding IDs, rejects reordered fences even if resealed",async()=>{
+    // Put this real FNV32 collision at slots 255 and 256. Both blocks must
+    // have the same maximum fingerprint, but the IDs are not interchangeable.
+    const left="id89533", right="id488899", collision=2152951883;
+    const fingerprint=(id:string)=>{
+        let h=2166136261;
+        for(const byte of Buffer.from("s:"+id)) h=Math.imul(h^byte,16777619);
+        return h>>>0;
+    };
+    assert.equal(fingerprint(left),collision);
+    assert.equal(fingerprint(right),collision);
+    const ids:string[]=[];
+    for(let i=0;ids.length<255;i++){
+        const id="filler-"+i;
+        if(fingerprint(id)<collision)ids.push(id);
+    }
+    ids.push(left,right);
+    const dir=mkdtempSync(join(tmpdir(),"vin-large-fences-"));
+    try{
+        const file=join(dir,"rows.jsonl"), out=join(dir,"data.vindb");
+        writeFileSync(file,ids.map(id=>JSON.stringify({id})).join("\n")+"\n");
+        const report=await packLargeJSONL(file,out,{collection:"Items",idField:"id"});
+        assert.equal(report.segments,1);
+        assert.deepEqual(await verifyLargePacked(out),report);
+        const db=openLargePagedSync(out,{segmentCache:1});
+        try{
+            const items=db.collection("Items");
+            const keys=[right,left,...ids.slice(0,20),right,"missing"];
+            assert.deepEqual(items.findMany(keys,{strategy:"index"}),keys.map(id=>id==="missing"?null:{id}));
+            for(const id of ids)assert.deepEqual(items.findUnique(id),{id});
+            assert.equal(db.stats().segmentOpens,1);
+        }finally{db.close();}
+
+        const bytes=readFileSync(out), slot=24+bytes.readUInt32LE(12), start=slot+48+32;
+        const pages=Math.ceil(bytes.readUInt32LE(start+8)/8192);
+        const fences=start+24+pages*32;
+        assert.equal(bytes.readUInt32LE(start+12),2);
+        assert.equal(bytes.readUInt32LE(fences),collision);
+        assert.equal(bytes.readUInt32LE(fences+4),collision);
+        bytes.writeUInt32LE(collision-1,fences+4);
+        const jumps=Math.ceil(bytes.readUInt32LE(start+16)/64), root=fences+8+jumps*4;
+        const digest=createHash("sha256").update(bytes.subarray(start,root)).digest();
+        digest.copy(bytes,root);
+        digest.copy(bytes,slot+16);
+        createHash("sha256").update(bytes.subarray(0,start-32)).digest().copy(bytes,start-32);
+        writeFileSync(out,bytes);
+        const broken=openLargePagedSync(out);
+        try{assert.throws(()=>broken.collection("Items").findUnique(right),/unordered index directory/);}
+        finally{broken.close();}
+    }finally{rmSync(dir,{recursive:true,force:true});}
+});
