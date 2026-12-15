@@ -125,9 +125,17 @@ A J5 range now resumes from the last returned value and record ID rather than co
 
 On 50,000 synthetic rows with repeated ranks and three live edits, two macOS arm64 runs measured a median of 7.91–8.12 ms before and 0.42–0.44 ms after for 25 rows following row 48,000, across both directions. First pages stayed around 0.31–0.35 ms. The test checks exact records and order at depths 0, 24,000 and 48,000. Run `node benchmarks/journal-pagination.ts /path/to/previous/vindb /path/to/current/vindb` to compare two binaries.
 
+### Opt-in automatic compaction
+
+For a private local J4 or J5 journal, use `openJournal(path, undefined, {autoCompact: true})` or `vindb journal-serve FILE --auto-compact`. The default remains off. A commit that would cross the 8 MiB tail cap pauses while the owner builds a verified replacement. The old and staged inodes are both locked during publication. The engine syncs the replacement and its directory before it will append the new commit. An error after publication stops the owner and requires reopening; an error before publication leaves the old journal in place.
+
+This preview requires a journal no larger than 32 MiB when rotation starts, a regular single-link mode-0600 file, and a stable owner-controlled directory on a local filesystem. Keep all processes that open the file on the current engine version while this mode is enabled. Do not rename or link the journal externally. Compaction loads live records for verification, so 32 MiB is a source-file limit, not a RAM limit. A killed process may leave an unpublished `.vindb-rotate-*` file; don't reuse it as a journal. Keep independent backups.
+
+On seven macOS arm64 runs with 500 synthetic records and repeated 1.46 MiB updates, the file shrank from 7.70 MB just before rotation to 3.09 MB after the triggering commit. Median acknowledgment was 15.17 ms for ordinary updates and 48.82 ms when rotation was needed. The subprocess tests killed owners before and after file sync, after rename, and after directory sync; reopening preserved acknowledged data and named indexes. These are process-crash tests, not hardware power-loss certification. Run `node benchmarks/journal-auto-compact.ts` after building the engine to repeat the measurement.
+
 ## What to build next
 
-Test crash-safe automatic compaction. A server, users, extra drivers, and native date and binary values come later.
+Reduce temporary memory during compaction and test storage failures on more filesystems. A server, users, extra drivers, and native date and binary values come later.
 
 ## Release gates
 
