@@ -5,7 +5,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
 import type { BuildInput, Document } from "./api.ts";
-import { LIMIT, MAX_ROWS, isPagedMagic, PAGE, BLOCK, fail, openPages, openVerifiedPages, readPagesMetadata, verifyPages, JUMP } from "./packed-pages.ts";
+import { LIMIT, MAX_ROWS, isPagedMagic, PAGE, BLOCK, fail, openPages, openVerifiedPages, readPagesMetadata, verifyPages, JUMP, SegmentSlots } from "./packed-pages.ts";
 
 import { openLargeReader } from "./packed-large.ts";
 
@@ -18,7 +18,7 @@ type Table = {
     prefixes?: Uint32Array;
     fences?: Uint32Array;
     blocks?: DataView[];
-    recent?: number[];
+    recent?: SegmentSlots<DataView>;
     data: number;
     bytes: number;
 };
@@ -282,8 +282,8 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
                     if (j && fences[j] < fences[j - 1]) fail("unordered index directory");
                 }
             }
-            if (sparse) table.blocks = new Array<DataView>(blocks);
-            if (sparse?.bounded) table.recent = [];
+            if (sparse?.bounded) table.recent = new SegmentSlots<DataView>(blocks, 128);
+            else if (sparse) table.blocks = new Array<DataView>(blocks);
         }
         tables.set(name, table);
         cursor = data + size;
@@ -353,19 +353,15 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
     // Cache a separate view of each validated block. Leave row pages in
     // the cell decoder's cursor; warming an index no longer thrashes it.
     function selectBlock(t: Table, block: number) {
-        const blocks = t.blocks!;
-        let view = blocks[block];
+        let view = t.recent ? t.recent.get(block) : t.blocks![block];
         if (view === undefined) {
             const first = block * BLOCK, start = t.index + first * width;
             const stop = Math.min(t.count, first + BLOCK), size = (stop - first) * width;
             load(start, size);
             view = new DataView(buf.buffer, buf.byteOffset + start - base, size);
             validateRange(t, first, stop);
-            blocks[block] = view;
-            if (t.recent) {
-                t.recent.push(block);
-                if (t.recent.length > 128) delete blocks[t.recent.shift()!];
-            }
+            if (t.recent) t.recent.insert(block, view);
+            else t.blocks![block] = view;
         }
         return view;
     }
@@ -529,7 +525,10 @@ function makePacked(bytes: Buffer, sparse?: ReturnType<typeof openPages>) {
             directoryCache?.clear();
             windows?.clear();
             anchorBoundaries = undefined;
-            for (const t of tables.values()) if (t.blocks) t.blocks.length = 0;
+            for (const t of tables.values()) {
+                if (t.blocks) t.blocks.length = 0;
+                t.recent?.clear();
+            }
             tables.clear();
             sparse?.close();
         },

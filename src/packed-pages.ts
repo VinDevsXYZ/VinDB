@@ -192,14 +192,50 @@ export function openPagesAt(fd: number, size: number, start: number, dictionaryR
     return openVerifiedPages(fd, readPagesMetadata(fd, size, start, expectedRoot), dictionaryReadAhead, dispose, true);
 }
 
+// A short-lived P5 reader often touches just a schema, an index block and
+// a row. Keep its first few slots compact. A busy segment graduates to
+// direct lookups without changing admission order or the FIFO limit.
+export class SegmentSlots<T> {
+    private keys: number[] = [];
+    private values: T[] = [];
+    private direct = false;
+    private readonly size: number;
+    private readonly limit: number;
+    constructor(size: number, limit: 96 | 128) {
+        this.size = size;
+        this.limit = limit;
+    }
+    get(key: number): T | undefined {
+        if (this.direct) return this.values[key];
+        const at = this.keys.indexOf(key);
+        return at < 0 ? undefined : this.values[at];
+    }
+    // Only called on a miss, after the page or block has been checked.
+    insert(key: number, value: T) {
+        if (!this.direct && this.keys.length === 8) {
+            const indexed = new Array<T>(this.size);
+            for (let i = 0; i < this.keys.length; i++) indexed[this.keys[i]] = this.values[i];
+            this.values = indexed;
+            this.direct = true;
+        }
+        this.keys.push(key);
+        if (this.direct) this.values[key] = value;
+        else this.values.push(value);
+        if (this.keys.length > this.limit) delete this.values[this.keys.shift()!];
+    }
+    clear() {
+        this.values.length = this.keys.length = 0;
+    }
+}
+
 export function openVerifiedPages(fd: number, metadata: PagesMetadata, dictionaryReadAhead = false,
                                   dispose: () => void = () => {}, includeManifestReads = false) {
     const {info, bounded, start, verified: {fences, diskRange, verifyPage, dictionary}} = metadata;
     let readCalls = includeManifestReads ? metadata.readCalls : 0;
     let bytesRead = includeManifestReads ? metadata.bytesRead : 0;
     const countRead = (n: number) => { readCalls++; bytesRead += n; };
-    const cache = new Array<Buffer>(info.totalPages);
-    const recent: number[] = [];
+    const cache = bounded ? undefined : new Array<Buffer>(info.totalPages);
+    const recent = bounded ? new SegmentSlots<Buffer>(info.totalPages, 96) : undefined;
     let closed = false, verifiedPages = 0, inDictionary = false;
     let speculative: { start: number; bytes: Buffer } | undefined;
     // Only use read-ahead while walking a known sequential dictionary.
@@ -234,14 +270,12 @@ export function openVerifiedPages(fd: number, metadata: PagesMetadata, dictionar
     function page(i: number) {
         if (closed) throw Error("VinDB packed reader closed");
         if (i < 0 || i >= info.totalPages) fail("page out of bounds");
-        if (cache[i]) return cache[i];
+        const hit = recent ? recent.get(i) : cache![i];
+        if (hit) return hit;
         const {position,length} = diskRange(i);
         const b = verifyPage(i, readStored(i, position, length));
-        cache[i] = b;
-        if (bounded) {
-            recent.push(i);
-            if (recent.length > 96) delete cache[recent.shift()!];
-        }
+        if (recent) recent.insert(i,b);
+        else cache![i] = b;
         verifiedPages++;
         return b;
     }
@@ -258,7 +292,8 @@ export function openVerifiedPages(fd: number, metadata: PagesMetadata, dictionar
         close() {
             if (closed) return;
             closed = true;
-            cache.length = 0;
+            if (cache) cache.length = 0;
+            recent?.clear();
             speculative = undefined;
             dispose();
         },

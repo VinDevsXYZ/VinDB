@@ -4,6 +4,7 @@ import {mkdtempSync,openSync,closeSync,readFileSync,writeFileSync,writeSync,rmSy
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
+import {SegmentSlots} from "../src/packed-pages.ts";
 import {openLargePagedSync,packLargeJSONL,verifyLargePacked} from "../src/api.ts";
 
 test("single-file large snapshot compiles, verifies, and reads typed IDs and intact fields", async () => {
@@ -269,4 +270,21 @@ test("large segment accepts equal block fences for colliding IDs, rejects reorde
         try{assert.throws(()=>broken.collection("Items").findUnique(right),/unordered index directory/);}
         finally{broken.close();}
     }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test("short-lived segment slots promote without dropping hits or changing FIFO limits",()=>{
+    for(const limit of [96,128] as const){
+        const cache=new SegmentSlots<number>(8192,limit);
+        const keys=Array.from({length:limit+3},(_,i)=>i*61%8192);
+        for(const [i,key] of keys.entries()){
+            assert.equal(cache.get(key),undefined);
+            cache.insert(key,i);
+            // Read every retained slot, including the oldest one. Hits
+            // must not refresh its FIFO position, even after promotion.
+            for(let j=0;j<=i;j++)
+                assert.equal(cache.get(keys[j]),j<=i-limit?undefined:j);
+        }
+        cache.clear();
+        for(const key of keys)assert.equal(cache.get(key),undefined);
+    }
 });
