@@ -1,0 +1,8 @@
+=== RUN   TestOrderedLeafMatrix
+    leaf_test.go:207: clean: 100 independent leaves, 102400 total rows; baseline 350516; patterns 10100 including typed directories 1300
+    leaf_test.go:207: exceptions: 100 independent leaves, 102400 total rows; baseline 423988; patterns 71160 including typed directories 1300
+    leaf_test.go:207: unique: 100 independent leaves, 102400 total rows; baseline 418100; patterns 418100 including typed directories 1300
+    leaf_test.go:207: mixed: 100 independent leaves, 102400 total rows; baseline 6330918; patterns 2473354 including typed directories 1371790
+--- PASS: TestOrderedLeafMatrix (0.82s)
+PASS
+ok  	github.com/VinDevsXYZ/vindb/engine/internal/orderedleaf	0.819s
