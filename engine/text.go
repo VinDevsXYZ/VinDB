@@ -200,6 +200,7 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 		row = nil
 		return nil
 	}
+	var columns []string
 	recordLine := 0
 	for line := 1; s.Scan(); line++ {
 		v := strings.TrimRight(s.Text(), "\r")
@@ -228,6 +229,7 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 			all = append(all, Input{Collection: h[1], IDField: id, Records: []Record{}})
 			x = &all[len(all)-1]
 			ids = map[string]bool{}
+			columns = nil
 			continue
 		}
 		if x == nil {
@@ -244,6 +246,31 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 				return nil, fmt.Errorf("line %d: %w", line, e)
 			}
 			notes[n] = noteValue{raw, len(note[2])}
+			continue
+		}
+		if strings.HasPrefix(v, positionalColumns) {
+			if row != nil || columns != nil || len(x.Records) != 0 {
+				return nil, fmt.Errorf("line %d: positional layout must precede records", line)
+			}
+			var err error
+			columns, err = parsePositionalColumns(v, x.IDField)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", line, err)
+			}
+			continue
+		}
+		if columns != nil {
+			if !strings.HasPrefix(v, "  (") {
+				return nil, fmt.Errorf("line %d: expected positional row", line)
+			}
+			var err error
+			row, err = positionalRecord(v[2:], columns, get, budget)
+			if err == nil {
+				err = finish()
+			}
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", line, err)
+			}
 			continue
 		}
 		if v == "  -" {
@@ -312,7 +339,7 @@ func textCommand(cmd string, in io.Reader, out io.Writer) error {
 	}
 	d := json.NewDecoder(in)
 	var all []Input
-	if cmd == "encode-catalog" {
+	if cmd == "encode-catalog" || cmd == "encode-catalog-positional" {
 		if e := d.Decode(&all); e != nil {
 			return e
 		}
@@ -326,6 +353,9 @@ func textCommand(cmd string, in io.Reader, out io.Writer) error {
 	var trailing any
 	if e := d.Decode(&trailing); e != io.EOF {
 		return fmt.Errorf("expected exactly one input")
+	}
+	if cmd == "encode-catalog-positional" {
+		return writePositionalCatalog(out, all)
 	}
 	return writeCatalog(out, all)
 }

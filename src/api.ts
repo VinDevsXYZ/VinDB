@@ -160,6 +160,10 @@ export const parseVDONCatalog = async (text: string, binary?: string): Promise<B
 export const formatVDONCatalog = async (input: readonly BuildInput[], binary?: string) =>
     nativeOutput(["encode-catalog"],JSON.stringify(input),binary);
 
+/** Opt in to declared columns, positional rows, and exact missing fields. */
+export const formatVDONPositionalCatalog = (input: readonly BuildInput[], binary?: string) =>
+    nativeOutput(["encode-catalog-positional"],JSON.stringify(input),binary);
+
 export type JournalPatch = { id: string | number; set?: Document; unset?: readonly string[] };
 export type JournalChange = { put: Document } | { delete: string | number } | { patch: JournalPatch };
 export type JournalScalar = string | number | boolean | null;
