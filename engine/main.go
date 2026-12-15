@@ -605,7 +605,7 @@ func (d *DB) get(id string) (Record, error) {
 	return out, nil
 }
 func run(args []string, in io.Reader, out io.Writer) error {
-	if len(args) > 0 && (args[0] == "encode-vdon-stream" || args[0] == "decode-vdon-stream") {
+	if len(args) > 0 && (args[0] == "encode-vdon-stream" || args[0] == "decode-vdon-stream" || args[0] == "import-vdon-stream") {
 		return vdonStreamCommand(args, in, out)
 	}
 	if len(args) == 1 && (args[0] == "encode-catalog-positional" || args[0] == "encode-catalog-series" || args[0] == "encode-catalog-patterns") {

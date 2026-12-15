@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -175,6 +176,22 @@ func vdonStreamCommand(args []string, in io.Reader, out io.Writer) error {
 			return fmt.Errorf("usage: vindb encode-vdon-stream COLLECTION ID_FIELD < INPUT.jsonl")
 		}
 		return encodeVDONStream(in, out, args[1], args[2])
+	case "import-vdon-stream":
+		if len(args) != 2 || args[1] == "" {
+			return fmt.Errorf("usage: vindb import-vdon-stream NEW_OUTPUT.jsonl < INPUT.vdonstream")
+		}
+		// Don't consume a potentially unbounded stream for an existing destination.
+		// This early check is not the no-overwrite guarantee: publishNewFile uses
+		// an atomic link after decodeVDONStream verifies the footer and EOF.
+		path := args[1]
+		if _, err := os.Lstat(path); err == nil {
+			return &os.PathError{Op: "import", Path: path, Err: os.ErrExist}
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		return publishNewFile(path, func(staged *os.File) error {
+			return decodeVDONStream(in, staged)
+		})
 	case "decode-vdon-stream":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: vindb decode-vdon-stream < INPUT.vdonstream")

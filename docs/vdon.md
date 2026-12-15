@@ -94,7 +94,7 @@ For one ordered stream of NDJSON records, use:
 
 ```sh
 bin/vindb encode-vdon-stream Measurements id < measurements.jsonl > measurements.vdonstream
-bin/vindb decode-vdon-stream < measurements.vdonstream > measurements.roundtrip.jsonl
+bin/vindb import-vdon-stream measurements.roundtrip.jsonl < measurements.vdonstream
 ```
 
 A stream contains bounded, checksummed positional VDON catalogs. Each uses the
@@ -106,7 +106,17 @@ order need not. A repeated ID starts a new frame, so the stream can carry
 repeated IDs but does **not** enforce database-wide uniqueness.
 
 This is a sequential interchange format, not an indexed VinDB snapshot or a
-drop-in input to `decode-catalog`. A footer detects truncation or reordered
-frames, but the decoder can emit earlier verified rows before finding a later
-error. Treat output as complete only when the command exits successfully. The
-checksums detect corruption; they do not authenticate the sender.
+drop-in input to `decode-catalog`. Checksums detect corruption, not a forged
+stream or a substituted source.
+
+Use `import-vdon-stream` for a new NDJSON file in a directory you control.
+The importer stages the decoded rows privately in that directory and checks
+every frame, the footer and the end of the input. Only then does it sync
+the file, link it into place without overwriting an existing path, and sync
+the directory. Leave room for the decoded file. The filesystem must support
+hard links. If the final directory sync fails, a complete file may already
+be visible; check it before retrying.
+
+For a pipeline, `bin/vindb decode-vdon-stream < measurements.vdonstream`
+still writes to standard output immediately. It can emit a valid prefix
+before a later error. Never treat that prefix as a complete import.
