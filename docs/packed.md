@@ -222,3 +222,21 @@ In the [paired 6-million-row run](../benchmarks/performance-candidate-results/p5
 ```sh
 GOMAXPROCS=2 node benchmarks/paired-p5-metadata.ts /path/to/32dc218/src/api.ts 6000000 3
 ```
+
+#### Making P5 reader eviction cheaper
+
+On little-endian machines P5 reads block boundaries straight from the checked manifest. It checks their order once per manifest load. Each active reader keeps its collection binding. When there are more segments than readers, the page and index caches each start with a compact list and switch to direct indexing on the ninth distinct entry. When all segments fit, indexing is direct from the start. The FIFO limits stay at 96 pages and 128 blocks per reader. Evicting a reader drops its body pages. Reopening it still verifies every page it reads.
+
+The table shows the median of five trials’ p95 lookup latencies in microseconds. The baseline is `7c896ed`, which already caches manifests. The runner calls the new lane `metadata`. Each pair used fresh readers, a warm OS cache and the same 12,000 seeded IDs. Trial order alternated. Every returned ID and value was checked. These are synthetic two-field records on a shared Linux x64 host running Node 24.24.0, not cold-disk or 200M results.
+
+| Records (raw trials) | One active reader | Two active readers | Eight readers (all fit) |
+| --- | ---: | ---: | ---: |
+| [2.1M, 4 segments](../benchmarks/performance-candidate-results/p5-slots-2100k-linux.json) | 91.75 → 89.99 | 91.87 → 69.10 | 49.99 → 51.22 |
+| [6M, 8 segments](../benchmarks/performance-candidate-results/p5-slots-6m-linux.json) | 111.16 → 75.68 | 111.53 → 74.00 | 56.61 → 50.85 |
+
+The number of reader opens did not change. At 6M, both versions opened readers 10,518 times with one slot and 9,004 times with two, retaining 539,684 manifest bytes in both cases. At 2.1M those counts were 9,029 and 6,027, with 188,976 bytes. Neither version kept extra manifests when all readers fit. The smaller one-slot case shows why the median alone is insufficient: the median of trial p50s improved from 45.23 to 32.39 µs but the median of trial p99s rose from 148.05 to 200.78 µs. There is no uniform tail-latency win.
+
+```sh
+GOMAXPROCS=2 node benchmarks/paired-p5-metadata.ts /path/to/7c896ed/src/api.ts 2100000 5
+GOMAXPROCS=2 node benchmarks/paired-p5-metadata.ts /path/to/7c896ed/src/api.ts 6000000 5
+```
