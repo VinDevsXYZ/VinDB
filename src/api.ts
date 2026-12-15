@@ -167,6 +167,9 @@ export const formatVDONPositionalCatalog = (input: readonly BuildInput[], binary
 /** Opt in to exact arithmetic runs in positional catalogs. */
 export const formatVDONSeriesCatalog = (input: readonly BuildInput[], binary?: string) =>
     nativeOutput(["encode-catalog-series"],JSON.stringify(input),binary);
+/** Opt into arithmetic and exact text patterns; requires a matching native decoder. */
+export const formatVDONPatternCatalog = (input: readonly BuildInput[], binary?: string) =>
+    nativeOutput(["encode-catalog-patterns"],JSON.stringify(input),binary);
 
 export type JournalPatch = { id: string | number; set?: Document; unset?: readonly string[] };
 export type JournalChange = { put: Document } | { delete: string | number } | { patch: JournalPatch };

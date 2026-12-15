@@ -201,6 +201,7 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 		return nil
 	}
 	var columns []string
+	var template textTemplate
 	generatedRows, generatedCells := 0, 0
 	recordLine := 0
 	for line := 1; s.Scan(); line++ {
@@ -216,6 +217,9 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 			h = headerPattern.FindStringSubmatch(v)
 		}
 		if h != nil {
+			if template.rows != 0 {
+				return nil, fmt.Errorf("line %d: incomplete text template", line)
+			}
 			if budget != nil && len(all) >= 128 {
 				return nil, fmt.Errorf("line %d: more than 128 collections", line)
 			}
@@ -261,7 +265,21 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 			continue
 		}
 		if columns != nil {
+			if strings.HasPrefix(v, textMarker) {
+				if template.rows != 0 {
+					return nil, fmt.Errorf("line %d: nested text template", line)
+				}
+				var err error
+				template, err = parseTextTemplate(v, len(columns))
+				if err != nil {
+					return nil, fmt.Errorf("line %d: %w", line, err)
+				}
+				continue
+			}
 			if strings.HasPrefix(v, seriesMarker) {
+				if template.rows != 0 {
+					return nil, fmt.Errorf("line %d: series inside text template", line)
+				}
 				n, cells, e := parseSeries(v, len(columns))
 				if e == nil && (generatedRows+n > seriesExpandedRows || generatedCells+n*len(columns) > seriesExpandedCells) {
 					e = fmt.Errorf("series expansion exceeds catalog limit")
@@ -283,9 +301,12 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 				return nil, fmt.Errorf("line %d: expected positional row", line)
 			}
 			var err error
-			row, err = positionalRecord(v[2:], columns, get, budget)
+			row, err = positionalRecordWithText(v[2:], columns, get, budget, template)
 			if err == nil {
 				err = finish()
+			}
+			if template.rows > 0 {
+				template.rows--
 			}
 			if err != nil {
 				return nil, fmt.Errorf("line %d: %w", line, err)
@@ -334,6 +355,9 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 	if e := s.Err(); e != nil {
 		return nil, e
 	}
+	if template.rows != 0 {
+		return nil, fmt.Errorf("incomplete text template")
+	}
 	if len(all) == 0 {
 		return nil, fmt.Errorf("missing collection header")
 	}
@@ -358,7 +382,7 @@ func textCommand(cmd string, in io.Reader, out io.Writer) error {
 	}
 	d := json.NewDecoder(in)
 	var all []Input
-	if cmd == "encode-catalog" || cmd == "encode-catalog-positional" || cmd == "encode-catalog-series" {
+	if cmd == "encode-catalog" || cmd == "encode-catalog-positional" || cmd == "encode-catalog-series" || cmd == "encode-catalog-patterns" {
 		if e := d.Decode(&all); e != nil {
 			return e
 		}
@@ -378,6 +402,9 @@ func textCommand(cmd string, in io.Reader, out io.Writer) error {
 	}
 	if cmd == "encode-catalog-series" {
 		return writePositional(out, all, true)
+	}
+	if cmd == "encode-catalog-patterns" {
+		return writePositionalPatterns(out, all)
 	}
 	return writeCatalog(out, all)
 }

@@ -65,6 +65,14 @@ func writePositionalCatalog(out io.Writer, all []Input) error {
 }
 
 func writePositional(out io.Writer, all []Input, series bool) error {
+	return writePositionalMode(out, all, series, false)
+}
+
+func writePositionalPatterns(out io.Writer, all []Input) error {
+	return writePositionalMode(out, all, true, true)
+}
+
+func writePositionalMode(out io.Writer, all []Input, series, textPatterns bool) error {
 	if len(all) == 0 {
 		return fmt.Errorf("empty VDON catalog")
 	}
@@ -165,6 +173,7 @@ func writePositional(out io.Writer, all []Input, series bool) error {
 		w.WriteByte('\n')
 	}
 	var line []byte
+	var template textTemplate
 	generatedRows, generatedCells := 0, 0
 	for i, x := range all {
 		keys := fields[i]
@@ -188,6 +197,7 @@ func writePositional(out io.Writer, all []Input, series bool) error {
 		for at, literalUntil := 0, 0; at < len(x.Records); at++ {
 			if series && at == literalUntil {
 				spans = nil
+				template = textTemplate{}
 				blockStart = at
 				available := min(seriesExpandedRows-generatedRows, (seriesExpandedCells-generatedCells)/len(keys))
 				literalUntil = min(at+seriesMax, len(x.Records))
@@ -197,6 +207,14 @@ func writePositional(out io.Writer, all []Input, series bool) error {
 						spans = []seriesSpan{{start: 0, count: len(rows), line: run}}
 					} else {
 						spans = findSeriesSpans(rows, keys, notes)
+					}
+				}
+				// A text scope counts the positional rows following its header.
+				// Do not interleave generated numeric spans inside it.
+				if textPatterns && len(spans) == 0 {
+					if plan, ok := detectTextTemplate(x.Records[at:literalUntil], keys, notes); ok {
+						template = plan
+						w.Write(template.directive())
 					}
 				}
 			}
@@ -232,6 +250,12 @@ func writePositional(out io.Writer, all []Input, series bool) error {
 					line = append(line, notes[string(raw)]...)
 				default:
 					var e error
+					if template.rows > 0 && j == template.column {
+						if mid, matched := template.encodedCell(raw); matched {
+							line = append(line, '&')
+							raw = quoteTextBody(mid)
+						}
+					}
 					line, e = appendPositionalValue(line, raw)
 					if e != nil {
 						return e
@@ -316,6 +340,10 @@ func parsePositionalColumns(line, id string) ([]string, error) {
 }
 
 func positionalRecord(line string, columns []string, get func(int) (json.RawMessage, error), budget *scriptBudget) (Record, error) {
+	return positionalRecordWithText(line, columns, get, budget, textTemplate{})
+}
+
+func positionalRecordWithText(line string, columns []string, get func(int) (json.RawMessage, error), budget *scriptBudget, template textTemplate) (Record, error) {
 	var scratch [16]string
 	parts, err := splitPositional(line, scratch[:0], len(columns))
 	if err != nil || len(parts) > len(columns) {
@@ -329,7 +357,12 @@ func positionalRecord(line string, columns []string, get func(int) (json.RawMess
 			}
 			continue
 		}
-		raw, err := decodePosition(part, get)
+		var raw json.RawMessage
+		if template.rows > 0 && i == template.column && strings.HasPrefix(part, "&") {
+			raw, err = template.decodeCell(part[1:])
+		} else {
+			raw, err = decodePosition(part, get)
+		}
 		if err != nil {
 			return nil, err
 		}
