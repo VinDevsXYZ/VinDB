@@ -10,7 +10,8 @@ import (
 
 const MaxRows = 1024
 const Header = 3
-const maxExceptions = 16
+const maxExceptions = 128
+const seedCount = 12
 
 const (
 	raw byte = iota
@@ -53,11 +54,13 @@ func candidate(a []uint64, j int, kind byte) model {
 
 func plausible(a []uint64, m model) bool {
 	miss := 0
-	for j := 0; j < 24; j++ {
-		i := j * (len(a) - 1) / 23
+	// Keep the gate tolerant of sparse scatter but reject unrelated models
+	// before a full pass. The gate does not replace exact verification.
+	for j := 0; j < 32; j++ {
+		i := j * (len(a) - 1) / 31
 		if m.at(uint64(i)) != a[i] {
 			miss++
-			if miss > 2 {
+			if miss > 8 {
 				return false
 			}
 		}
@@ -94,12 +97,16 @@ func encode(a []uint64, detect bool) (Block, error) {
 			coeffBytes := 8 * int(k-constant+1)
 			cost := Header + 1 + coeffBytes
 			// Allow a small saving margin to pay for the extra point-read work.
-			limit := min(maxExceptions, len(a)/16, (best-cost-8)/10)
+			limit := min(maxExceptions, len(a)/8, (best-cost-8)/10)
 			if cost+8 > best || limit < 0 {
 				continue
 			}
-			var tried [3]model
-			for seed, j := range [...]int{0, len(a) / 3, 2 * len(a) / 3} {
+			var tried [seedCount]model
+			for seed := range seedCount {
+				// Visit well-separated thirds first for common outlier cases,
+				// then drift the seed within each third. The last pair of
+				// rows is reserved for second differences.
+				j := (len(a) - 2) * (seed%3*4 + seed/3) / seedCount
 				m := candidate(a, j, k)
 				duplicate := false
 				for _, prev := range tried[:seed] {
@@ -124,7 +131,8 @@ func encode(a []uint64, detect bool) (Block, error) {
 					}
 				}
 				if n <= limit && cost+10*n+8 <= best {
-					kind, best, fitted, corrections, count = k, cost+10*n, m, fixes, n
+					kind, best, fitted, count = k, cost+10*n, m, n
+					copy(corrections[:n], fixes[:n])
 					limit = min(limit, (best-cost-8)/10)
 					if n == 0 {
 						break
