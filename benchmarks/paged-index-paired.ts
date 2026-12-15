@@ -5,17 +5,19 @@ import { cpus, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
-import { compressPagedVDON, packPagedVDON } from "../src/api.ts";
+import { compressPagedVDON, packPagedVDON, packIndexedVDON } from "../src/api.ts";
 import { openPagedSync } from "../src/packed.ts";
 
 const baselinePath = process.argv[2];
-if (!baselinePath) throw Error("Usage: node benchmarks/paged-index-paired.ts BASELINE/src/packed.ts [ROWS] [DICTIONARY_GROUPS] [p3]");
+if (!baselinePath) throw Error("Usage: node benchmarks/paged-index-paired.ts BASELINE/src/packed.ts [ROWS] [DICTIONARY_GROUPS] [p3|p4]");
 const {openPagedSync: baseline} = await import(pathToFileURL(resolve(baselinePath)).href) as {openPagedSync:typeof openPagedSync};
 const n=Number(process.argv[3] ?? 500_000), groups = Number(process.argv[4] ?? 25_000);
 const compressed = process.argv[5] === "p3";
 if (!Number.isInteger(n) || !Number.isInteger(groups) || n < 64 || groups < 1 || groups > n / 2) throw Error("Invalid size or group count");
 const dir = await mkdtemp(join(tmpdir(),"vindb-paged-index-")), source=join(dir,"rows.vdon"), p2=join(dir,"rows.p2"), p3=join(dir,"rows.p3");
 const file=compressed?p3:p2;
+const experimental = process.argv[5] === "p4", p4=join(dir,"rows.p4");
+const paths=[file,experimental?p4:file];
 const idFor=(i:number)=>"asset-"+i;
 const memoFor=(i:number)=>"registered asset " + (i%groups) + " lookup fixture with a repeated metadata value";
 const expected=(i:number)=>({id:idFor(i),memo:memoFor(i),rank:i,use:i%2===0});
@@ -36,9 +38,10 @@ try{
     } finally { closeSync(fd); }
     await packPagedVDON(source,p2);
     if(compressed) await compressPagedVDON(p2,p3);
+    if(experimental) await packIndexedVDON(source,p4);
     const startup=counters(), calls=counters(), startupReadAhead=counters();
     for(let i=0;i<90;i++) runPair(i,j=>{
-        const id=(i*31751)%n, t=performance.now(), db=opens[j](file);
+        const id=(i*31751)%n, t=performance.now(), db=opens[j](paths[j]);
         try {
             const result=db.collection("Assets").findUnique(idFor(id));
             const elapsed=(performance.now()-t)*1000;
@@ -50,7 +53,7 @@ try{
         } finally { db.close(); }
     });
     for(let i=0;i<90;i++) runPair(i,j=>{
-        const id=(i*31751)%n, t=performance.now(), db=opens[j](file,{dictionaryReadAhead:true});
+        const id=(i*31751)%n, t=performance.now(), db=opens[j](paths[j],{dictionaryReadAhead:true});
         try {
             const result=db.collection("Assets").findUnique(idFor(id));
             const elapsed=(performance.now()-t)*1000;
@@ -58,7 +61,7 @@ try{
             if(i>=20)startupReadAhead[j].push(elapsed);
         } finally { db.close(); }
     });
-    const dbs=opens.map(fn=>fn(file));
+    const dbs=opens.map((fn,j)=>fn(paths[j]));
     try {
         const tables=dbs.map(db=>db.collection("Assets"));
         const points=counters(), batchInput=counters(), batchIndex=counters();
@@ -83,7 +86,7 @@ try{
                 }
             });
         }
-        console.log(JSON.stringify({cpu:cpus()[0]?.model,node:process.version,format:compressed?"P3":"P2",rows:n,groups,percentiles:[50,95,99],
+        console.log(JSON.stringify({cpu:cpus()[0]?.model,node:process.version,format:experimental?"P2 to P4 opt-in":compressed?"P3":"P2",rows:n,groups,percentiles:[50,95,99],
             units:"microseconds except readCalls",condition:"single process, OS file cache was not cleared, same generated file and queries, alternating order",
             order:["baseline","candidate"],openAndFirst:startup.map(percent),openCalls:calls.map(percent),openAndFirstReadAhead:startupReadAhead.map(percent),
             warmPoint:points.map(percent),warmBatch64Input:batchInput.map(percent),warmBatch64Index:batchIndex.map(percent)},null,2));

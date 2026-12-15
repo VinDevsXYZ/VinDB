@@ -171,3 +171,11 @@ export VINDB_NOAA_SHA256=efbfe4c988e6961c7b49daf9ecab61d365f3e84eb500b07e3da8161
 go test -v ./internal/formulablock -run TestNOAAExactGrid
 go test ./internal/formulablock -run '^$' -bench BenchmarkNOAAExactGrid -benchtime 120ms -count=3
 ```
+
+## Opt-in indexed dictionary snapshots (P4)
+
+`node src/cli.ts pack-indexed INPUT.vdon NEW_FILE.vindb` (or `packIndexedVDON()`) creates a P4 snapshot. `openPagedSync` opens it directly, while `openPacked`, `openPackedBytes`, and the native `verify-packed` and `unpack` commands check the full file. P2 remains the default for `pack-paged`. P4 is not supported by older binaries or by the P2-only compression or rewrite commands.
+
+P4 uses the same uncompressed body as P2, plus an authenticated schema offset and one four-byte offset per 64 dictionary entries in the manifest. The sparse reader skips unused dictionary pages on open. On the first reference into a group, it verifies the required pages and checks that every prefix in the group fits its exact boundary. Eager readers check every group and value. The checksums detect damage and are not signatures.
+
+On an M3 Pro with Node 25.2.1, one synthetic 500,000-row catalog and 100,000 dictionary entries used 6,260 extra bytes of manifest metadata. Median fresh handle plus first full record fell from 7.30 ms to 0.30 ms, and p95 fell from 9.36 ms to 0.53 ms. The median number of reads was 943 versus 8. The OS cache was warm, 70 opens per format, alternating order. p99 for P4 was 1.10 ms. Warm lookup p95 rose from 2.08 to 2.54 µs on this high-cardinality fixture; the startup improvement is not a blanket read speedup. A separate 25,000-entry experiment was 1.76 versus 0.17 ms median. Reproduce with `node benchmarks/paged-index-paired.ts BASELINE/src/packed.ts 500000 100000 p4`; use a baseline containing the same existing P2 read optimizations.
