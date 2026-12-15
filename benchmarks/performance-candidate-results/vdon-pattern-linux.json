@@ -1,0 +1,142 @@
+{
+  "baseline": "416c24e",
+  "candidate": "c665487",
+  "host": "shared Linux x86_64, AMD EPYC 9V74, GOMAXPROCS=2",
+  "trials": 3,
+  "timing": "wall medians from separate native CLI invocations, not isolated; concurrent stress runs",
+  "comparison": "old native encode-catalog-series vs candidate encode-catalog-patterns; exact semantic checks for each integer/string row",
+  "cases": [
+    {
+      "dataset": "clean",
+      "rows": 100000,
+      "jsonBytes": 3142706,
+      "verified": true,
+      "old": {
+        "bytes": 4812,
+        "series": 98,
+        "text": 0,
+        "encodeMs": 216.2,
+        "decodeMs": 202.33,
+        "sha256": "30fe3a34dab078565e8d191b2e5e472b9aa0e76c97b8066acec95ee840ff4f8b"
+      },
+      "new": {
+        "bytes": 4812,
+        "series": 98,
+        "text": 0,
+        "encodeMs": 240.31,
+        "decodeMs": 174.78,
+        "sha256": "30fe3a34dab078565e8d191b2e5e472b9aa0e76c97b8066acec95ee840ff4f8b"
+      }
+    },
+    {
+      "dataset": "exceptions",
+      "rows": 100000,
+      "jsonBytes": 3143871,
+      "verified": true,
+      "old": {
+        "bytes": 2043852,
+        "series": 0,
+        "text": 0,
+        "encodeMs": 255.09,
+        "decodeMs": 229.27,
+        "sha256": "96a7a82fcc4938f412e84a4db384592d0b20a2c5f1ebc86cd11ed1fdc5001cee"
+      },
+      "new": {
+        "bytes": 448872,
+        "series": 3684,
+        "text": 0,
+        "encodeMs": 254.4,
+        "decodeMs": 164.17,
+        "sha256": "3a3cb8ce777277bc1e4ddd57649f4040ae0770f7b69c17a4788f9097b7a56575"
+      }
+    },
+    {
+      "dataset": "noise",
+      "rows": 100000,
+      "jsonBytes": 3162661,
+      "verified": true,
+      "old": {
+        "bytes": 2062642,
+        "series": 0,
+        "text": 0,
+        "encodeMs": 239.33,
+        "decodeMs": 228.71,
+        "sha256": "873e3015078fa6b1e0e0f96a6adcab7d146d99e1803d7d6c48366c11d02e00c2"
+      },
+      "new": {
+        "bytes": 2062642,
+        "series": 0,
+        "text": 0,
+        "encodeMs": 267.09,
+        "decodeMs": 233.29,
+        "sha256": "873e3015078fa6b1e0e0f96a6adcab7d146d99e1803d7d6c48366c11d02e00c2"
+      }
+    },
+    {
+      "dataset": "text",
+      "rows": 100000,
+      "jsonBytes": 9608728,
+      "verified": true,
+      "old": {
+        "bytes": 8508709,
+        "series": 0,
+        "text": 0,
+        "encodeMs": 349.52,
+        "decodeMs": 441.57,
+        "sha256": "0ccf13a13d2158feaf6b210590cc0b005c3bdfa7935b8c682c5cc32ba8379b05"
+      },
+      "new": {
+        "bytes": 1841222,
+        "series": 0,
+        "text": 98,
+        "encodeMs": 335.66,
+        "decodeMs": 296.68,
+        "sha256": "5cb85808c3d2d97409ae61077dfa846545dcafb262cdaadd1f3872c066701f16"
+      }
+    },
+    {
+      "dataset": "text-noise",
+      "rows": 100000,
+      "jsonBytes": 5188942,
+      "verified": true,
+      "old": {
+        "bytes": 4088923,
+        "series": 0,
+        "text": 0,
+        "encodeMs": 283.01,
+        "decodeMs": 335.11,
+        "sha256": "81b70c93cf1c427c539059c93497b695b6ad7271e54671935ff704bc44387604"
+      },
+      "new": {
+        "bytes": 3092156,
+        "series": 0,
+        "text": 98,
+        "encodeMs": 474.1,
+        "decodeMs": 355.9,
+        "sha256": "f247ed1df398b99b0c7c00fc31509195a59499b3165fcdf2e2654c95bd482f63"
+      }
+    },
+    {
+      "dataset": "mixed",
+      "rows": 100000,
+      "jsonBytes": 14663657,
+      "verified": true,
+      "old": {
+        "bytes": 12763644,
+        "series": 0,
+        "text": 0,
+        "encodeMs": 382.51,
+        "decodeMs": 441.21,
+        "sha256": "1fb4172054695d9fcc00ff5b22b994a1d2978e7ebd8d1ea7eb2f2f1697be5cf7"
+      },
+      "new": {
+        "bytes": 6096157,
+        "series": 0,
+        "text": 98,
+        "encodeMs": 475.82,
+        "decodeMs": 481.7,
+        "sha256": "9b5ef32c8ecf2ed62154338af08fbfe364673ff67fcc3042dd1fe7d2c43f0906"
+      }
+    }
+  ]
+}
