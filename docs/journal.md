@@ -192,7 +192,19 @@ The commit is one checksummed frame and one file sync. A crash cannot leave one 
 
 - **Exact IDs:** the engine selects the collection and then looks up the typed ID directly. Numeric `7` and string `"7"` are different. Batch reads return requested order, duplicates and `null` for misses. No collection scan or transaction replay on the read path.
 - **Shared values and deltas:** if the exact same eligible field value appears more than once in a commit, even across collections, the first stores the value and the rest store a small reference. This is the binary version of the `^2` idea, not new handwritten VDON syntax. References never cross a transaction boundary. A `patch` logs the ID, fields to set, and fields to unset instead of rewriting the complete row. A patch cannot change the ID.
-- **Limits:** schema fixed at creation; up to 256 collections, 10,000 changes per transaction, 16 MiB per frame and 256 IDs per batch read. Live rows and indexes are still held in RAM, and open replays the file. J1–J5 checkpoint, compaction and parity tools do not operate on J6. Use J5 for workloads that need its current disk-backed indexes and checkpointing.
+- **Limits:** schema fixed at creation; up to 256 collections, 10,000 changes per transaction, 16 MiB per frame and 256 IDs per batch read. Live rows and indexes are still held in RAM. J6 replays its entire history; the J7 checkpoint below removes superseded history. J1–J5 maintenance and parity commands do not operate on the catalog formats. Use J5 if you need disk-backed indexes for one collection.
+
+### Compact a closed catalog
+
+```sh
+bin/vindb journal-catalog-compact ./shop.vj ./shop-checkpoint.vj
+```
+
+Or use `compactCatalogJournal(source, freshPath)` from TypeScript. Stop every writer before compacting and switching paths. The command takes a shared lock on the closed source, creates a new file, reopens and compares it against every source row, then publishes without overwriting. It preserves schemas, secondary index definitions and the global revision. Keep the old file if you need transaction history; if you resume writing on the checkpoint copy, it becomes the new authoritative file.
+
+The output is versioned as `VINDBJ7`. It binds the schema to its ordered, checksummed checkpoint chunks, rejects missing or partial chunks, and can repair an incomplete transaction **after** the verified checkpoint. Open it with the same catalog API and append normally. It still loads current rows and rebuilds indexes in RAM; offline compaction also holds both source and verification state. This is not online rotation, a disk-backed catalog, or a power-loss guarantee.
+
+On an M3 Pro synthetic fixture (20,000 live rows, 100,000 patches, 520 revisions), the file shrank from 2,360,761 to 855,038 bytes and median new-process open plus the first two reads fell from 143.6 to 23.4 ms (seven alternating trials, warm OS cache). Compaction and verification took 187 ms in that run. Re-run with `node benchmarks/catalog-checkpoint.ts` after building the engine.
 
 ### Share the writer on one machine
 
