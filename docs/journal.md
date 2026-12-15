@@ -119,9 +119,15 @@ J5 now keeps up to 16 verified primary pages per open owner, with a 1 MiB budget
 
 On the same 1,500 USGS rows and an identical tail at 95% of its cap, two before/after runs put the median warm 25-row range at 0.512–0.527 ms before and 0.112–0.114 ms after. Median opening plus the first range was 11.97–12.17 ms before and 11.87–13.15 ms after. This is a repeated-query win, not a startup or all-workload claim. Run the same benchmark against each built binary using `VINDB_BINARY`.
 
+### Deep pages
+
+A J5 range now resumes from the last returned value and record ID rather than counting from the start. Bounds, direction, revision and the open owner still bind each cursor. Keep the token opaque. Unusually large keys use the offset path to keep cursors small. This changes neither the file format nor J3.
+
+On 50,000 synthetic rows with repeated ranks and three live edits, two macOS arm64 runs measured a median of 7.91–8.12 ms before and 0.42–0.44 ms after for 25 rows following row 48,000, across both directions. First pages stayed around 0.31–0.35 ms. The test checks exact records and order at depths 0, 24,000 and 48,000. Run `node benchmarks/journal-pagination.ts /path/to/previous/vindb /path/to/current/vindb` to compare two binaries.
+
 ## What to build next
 
-Reduce work for deep pages, then test crash-safe automatic compaction. A server, users, extra drivers, and native date and binary values come later.
+Test crash-safe automatic compaction. A server, users, extra drivers, and native date and binary values come later.
 
 ## Release gates
 
