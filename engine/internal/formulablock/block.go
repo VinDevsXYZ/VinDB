@@ -18,6 +18,8 @@ const (
 	constant
 	linear
 	quadratic
+	motif
+	geometric
 )
 
 var le = binary.LittleEndian
@@ -85,7 +87,8 @@ func encode(a []uint64, detect bool) (Block, error) {
 	}
 	var fitted model
 	var corrections [maxExceptions]exception
-	count := 0
+	count, period := 0, 0
+	var drift, ratio uint64
 	if detect && len(a) >= 32 {
 		for k := constant; k <= quadratic; k++ {
 			coeffBytes := 8 * int(k-constant+1)
@@ -129,6 +132,16 @@ func encode(a []uint64, detect bool) (Block, error) {
 				}
 			}
 		}
+		if best >= 2*(Header+16) {
+			if r, ok := geometricRatio(a); ok {
+				kind, best, ratio = geometric, Header+16, r
+			}
+		}
+		if best >= Header+17+16 {
+			if p, d := repeating(a, best); p != 0 {
+				kind, best, period, drift = motif, Header+9+8*p, p, d
+			}
+		}
 	}
 	b := make([]byte, best)
 	b[0] = kind
@@ -144,6 +157,15 @@ func encode(a []uint64, detect bool) (Block, error) {
 		for i, v := range a {
 			writeBits(b[Header+9:], i*width, width, v-minVal)
 		}
+	case motif:
+		b[Header] = byte(period)
+		le.PutUint64(b[Header+1:], drift)
+		for i, v := range a[:period] {
+			le.PutUint64(b[Header+9+8*i:], v)
+		}
+	case geometric:
+		le.PutUint64(b[Header:], a[0])
+		le.PutUint64(b[Header+8:], ratio)
 	default:
 		var off int
 		for j, v := range [...]uint64{fitted.base, fitted.step, fitted.curve} {
@@ -202,7 +224,7 @@ func (b Block) Encoding() string {
 	if len(b.data) == 0 {
 		return "empty"
 	}
-	return [...]string{"raw", "frame-of-reference", "constant", "linear", "quadratic"}[b.data[0]]
+	return [...]string{"raw", "frame-of-reference", "constant", "linear", "quadratic", "periodic", "geometric"}[b.data[0]]
 }
 func (b Block) At(i int) (uint64, bool) {
 	if i < 0 || i >= b.Len() {
@@ -216,6 +238,11 @@ func (b Block) At(i int) (uint64, bool) {
 	case packed:
 		width := int(p[8])
 		return le.Uint64(p) + readBits(p[9:], i*width, width), true
+	case motif:
+		period := int(p[0])
+		return le.Uint64(p[9+8*(i%period):]) + uint64(i/period)*le.Uint64(p[1:]), true
+	case geometric:
+		return le.Uint64(p) * power(le.Uint64(p[8:]), i), true
 	}
 	m := model{base: le.Uint64(p)}
 	p = p[8:]
