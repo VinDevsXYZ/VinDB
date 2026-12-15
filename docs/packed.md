@@ -213,3 +213,12 @@ The earlier P1–P4 APIs and on-disk limits are unchanged. P5 has a finite, vali
 Run the real 1,000,003-row integration test with `npm run build:engine && VINDB_LARGE_SCALE=1 node --test tests/packed-large.test.ts`. It verifies all rows through the native verifier and checks exact lookups, typed IDs, null versus missing, and both batch strategies through the public reader. A separate sparse fixture checks an actual read past the 32-bit file offset boundary; it does not represent a full multi-gigabyte benchmark.
 
 For a longer run, use `GOMAXPROCS=2 node benchmarks/packed-large.ts 10000000 2`. On an M3 Pro the benchmark built and verified 10 million synthetic two-field records in 30.22 s. The snapshot was 190.90 MB with 16 segments. Across two alternating 20,000-lookup trials with a warm OS cache, keeping all 16 segment readers cut p95 from 69–92 µs to 22–23 µs, and reduced segment reader initializations from 10,084 to 16. The larger cache retains more state; the default is unchanged. See the [recorded results](../benchmarks/performance-candidate-results/p5-cache-10m-m3pro.json). This is a single-file cache comparison, not evidence in favor of external shards or a SQLite comparison.
+
+
+P5 also keeps a per-open cache of already-verified segment manifests, separate from the active segment readers. If the segment count fits in the configured reader cache, the extra cache is not used. Otherwise it is limited to 512 manifests and 16 MiB of manifest bytes. Reopening an evicted reader can reuse those bytes, but its body pages are read and checked again against the original trusted hashes. This does not share bytes across file handles or copy whole segments into the metadata cache. `stats()` reports manifest loads, cached manifest count and manifest bytes separately from segment opens.
+
+In the [paired 6-million-row run](../benchmarks/performance-candidate-results/p5-metadata-6m-m3pro.json) on an M3 Pro, the same 12,000 IDs were issued to each reader in three alternating-order trials with warm OS cache. With one active segment, p95 was 73–76 µs before vs 37–39 µs after (rounded). With two, it was 73–74 µs vs 39–42 µs. When all eight segments fit in the active-reader cache, both lanes were at 20–21 µs. Manifest loads fell to eight, retaining 539,684 bytes in the smaller-cache runs and no extra bytes when all eight readers fit. These results are for this synthetic fixture and do not predict 200-million-row timings.
+
+```sh
+GOMAXPROCS=2 node benchmarks/paired-p5-metadata.ts /path/to/32dc218/src/api.ts 6000000 3
+```

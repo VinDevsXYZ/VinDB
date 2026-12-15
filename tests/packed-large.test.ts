@@ -22,6 +22,7 @@ test("single-file large snapshot compiles, verifies, and reads typed IDs and int
         assert.deepEqual(col.findMany([1,"1","á😀",0,999]),
             [{id:1,name:null},{id:"1",name:"literal"},{id:"á😀"},{id:0,child:{list:[null,42]}},null]);
         assert.equal(db.stats().segmentOpens,1);
+        assert.equal(db.stats().cachedManifests,0);
         assert.equal([...col.iterateRecords()].length,4);
         db.close();db.close();
         assert.throws(()=>col.findUnique(1),/closed/);
@@ -154,5 +155,66 @@ test("point reads cross signed and unsigned 32-bit file positions",async()=>{
         const db=openLargePagedSync(sparse);
         try{assert.deepEqual(db.collection("T").findUnique(id),{id,v:"past 32 bits"});assert.equal(db.stats().segmentOpens,1);}
         finally{db.close();}
+    }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test("evicted segment reuses only its verified manifest and rechecks changed body bytes",async()=>{
+    function bucket(id:number){
+        let h=2166136261;
+        for(const b of Buffer.from("i:"+id)) h=Math.imul(h^b,16777619);
+        h^=h>>>16;h=Math.imul(h,0x7feb352d);h^=h>>>15;h=Math.imul(h,0x846ca68b);h^=h>>>16;
+        return h>>>31;
+    }
+    const ids=[0,0];
+    for (let i=0;i<ids.length;i++) while(bucket(ids[i])!==i) ids[i]++;
+    const dir=mkdtempSync(join(tmpdir(),"vin-large-cache-"));
+    try{
+        const source=join(dir,"data.jsonl"), output=join(dir,"both.vindb");
+        const singles=[];
+        for(const id of ids){
+            const part=join(dir,String(id)+".vindb");
+            writeFileSync(source,JSON.stringify({id,name:"row-"+id})+"\n");
+            await packLargeJSONL(source,part,{collection:"Items",idField:"id"});
+            singles.push(readFileSync(part));
+        }
+        const meta=singles[0].readUInt32LE(12), slots=24+meta;
+        const header=Buffer.alloc(slots+2*48+32);
+        singles[0].copy(header,0,0,slots);
+        header.writeUInt32LE(2,8);
+        header.writeBigUInt64LE(2n,16);
+        let pos=header.length;
+        const parts=singles.map((b,i)=>{
+            const row=slots+i*48;
+            b.copy(header,row,slots,slots+48);
+            header.writeBigUInt64LE(BigInt(pos),row);
+            const payload=b.subarray(slots+48+32);
+            pos+=payload.length;
+            return payload;
+        });
+        createHash("sha256").update(header.subarray(0,header.length-32)).digest().copy(header,header.length-32);
+        writeFileSync(output,Buffer.concat([header,...parts]));
+        await verifyLargePacked(output);
+        const db=openLargePagedSync(output,{segmentCache:1});
+        try{
+            const items=db.collection("Items"), id=ids[0], other=ids[1];
+            assert.equal(db.stats().manifestReads,0);
+            assert.deepEqual(items.findUnique(id),{id,name:"row-"+id});
+            assert.deepEqual(items.findUnique(other),{id:other,name:"row-"+other});
+            assert.deepEqual(items.findUnique(id),{id,name:"row-"+id});
+            assert.deepEqual(items.findUnique(other),{id:other,name:"row-"+other});
+            assert.equal(db.stats().segmentOpens,4);
+            assert.equal(db.stats().manifestReads,2);
+            assert.equal(db.stats().cachedSegments,1);
+            assert.equal(db.stats().cachedManifests,2);
+            const fd=openSync(output,"r+");
+            try{
+                const last=parts[0].at(-1)!;
+                writeSync(fd,Buffer.from([last^1]),0,1,header.length+parts[0].length-1);
+            }finally{closeSync(fd);}
+            assert.throws(()=>items.findUnique(id),/checksum mismatch/);
+            assert.equal(db.stats().manifestReads,2);
+        }finally{db.close();}
+        assert.equal(db.stats().cachedManifests,0);
+        assert.equal(db.stats().manifestCacheBytes,0);
     }finally{rmSync(dir,{recursive:true,force:true});}
 });

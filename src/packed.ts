@@ -5,7 +5,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
 import type { BuildInput, Document } from "./api.ts";
-import { LIMIT, MAX_ROWS, isPagedMagic, PAGE, BLOCK, fail, openPages, openPagesAt, verifyPages, JUMP } from "./packed-pages.ts";
+import { LIMIT, MAX_ROWS, isPagedMagic, PAGE, BLOCK, fail, openPages, openVerifiedPages, readPagesMetadata, verifyPages, JUMP } from "./packed-pages.ts";
 
 import { openLargeReader } from "./packed-large.ts";
 
@@ -573,9 +573,40 @@ export function openPagedSync(path: string, options?: { dictionaryReadAhead?: bo
 
 /** Open a one-file snapshot with independently verified, demand-loaded P4 segments. */
 export function openLargePagedSync(path: string, options?: { segmentCache?: number }) {
-    return openLargeReader(path, options?.segmentCache, fingerprint, (fd,start,size,root) => {
-        const pages = openPagesAt(fd,size,start,false,root);
+    const cached = new Map<number, ReturnType<typeof readPagesMetadata>>();
+    const byteLimit = 16 * 1024 * 1024, entryLimit = 512;
+    let usedBytes = 0, manifestReads = 0, pinManifests = false;
+    const reader = openLargeReader(path, options?.segmentCache, fingerprint, (fd,start,size,root) => {
+        let meta = cached.get(start);
+        if (meta) {
+            cached.delete(start);
+            cached.set(start,meta);
+        } else {
+            meta = readPagesMetadata(fd,size,start,root);
+            manifestReads++;
+            if (pinManifests) {
+                const next = meta.info.manifestBytes;
+                while (cached.size && (usedBytes + next > byteLimit || cached.size >= entryLimit)) {
+                    const first = cached.keys().next().value!;
+                    usedBytes -= cached.get(first)!.info.manifestBytes;
+                    cached.delete(first);
+                }
+                cached.set(start,meta);
+                usedBytes += next;
+            }
+        }
+        const pages = openVerifiedPages(fd,meta);
         try { return makePacked(Buffer.alloc(0),pages); }
         catch (e) { pages.close(); throw e; }
     });
+    // The reusable metadata cache is unnecessary when no readers can be evicted.
+    pinManifests = reader.stats().segments > (options?.segmentCache ?? 8);
+    return {
+        ...reader,
+        stats() { return { ...reader.stats(), manifestReads, cachedManifests: cached.size, manifestCacheBytes: usedBytes }; },
+        close() {
+            try { reader.close(); }
+            finally { cached.clear(); usedBytes = 0; }
+        },
+    };
 }

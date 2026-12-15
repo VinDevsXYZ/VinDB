@@ -153,9 +153,8 @@ export function openPages(path: string, dictionaryReadAhead = false) {
     }
 }
 
-/** Open independently verified P4 pages within an existing large-file descriptor. */
-export function openPagesAt(fd: number, size: number, start: number, dictionaryReadAhead = false,
-                            expectedRoot?: Buffer, dispose: () => void = () => {}) {
+/** Verify and pin compact metadata independently of any decoded body pages. */
+export function readPagesMetadata(fd: number, size: number, start: number, expectedRoot?: Buffer) {
     const bounded = expectedRoot !== undefined;
     let readCalls = 0, bytesRead = 0;
     const countRead = (n: number) => { readCalls++; bytesRead += n; };
@@ -167,7 +166,23 @@ export function openPagesAt(fd: number, size: number, start: number, dictionaryR
     header.copy(manifest);
     readAt(fd, manifest, start, header.length, countRead);
     if (expectedRoot && !expectedRoot.equals(manifest.subarray(info.manifestBytes - DIGEST))) fail("large segment manifest mismatch");
-    const { fences, diskRange, verifyPage, dictionary } = verifyManifest(manifest, info);
+    return { info, bounded, start, verified: verifyManifest(manifest, info), readCalls, bytesRead };
+}
+
+type PagesMetadata = ReturnType<typeof readPagesMetadata>;
+
+/** Open independently verified pages within an existing descriptor. */
+export function openPagesAt(fd: number, size: number, start: number, dictionaryReadAhead = false,
+                            expectedRoot?: Buffer, dispose: () => void = () => {}) {
+    return openVerifiedPages(fd, readPagesMetadata(fd, size, start, expectedRoot), dictionaryReadAhead, dispose, true);
+}
+
+export function openVerifiedPages(fd: number, metadata: PagesMetadata, dictionaryReadAhead = false,
+                                  dispose: () => void = () => {}, includeManifestReads = false) {
+    const {info, bounded, start, verified: {fences, diskRange, verifyPage, dictionary}} = metadata;
+    let readCalls = includeManifestReads ? metadata.readCalls : 0;
+    let bytesRead = includeManifestReads ? metadata.bytesRead : 0;
+    const countRead = (n: number) => { readCalls++; bytesRead += n; };
     const cache = new Array<Buffer>(info.totalPages);
     const recent: number[] = [];
     let closed = false, verifiedPages = 0, inDictionary = false;
@@ -222,7 +237,7 @@ export function openPagesAt(fd: number, size: number, start: number, dictionaryR
             if (!active) speculative = undefined;
         },
         stats() {
-            return { snapshotBytes: size, manifestBytes: info.manifestBytes, pageBytes: PAGE,
+            return { snapshotBytes: info.size, manifestBytes: info.manifestBytes, pageBytes: PAGE,
                 totalPages: info.totalPages, verifiedPages, bytesRead, readCalls };
         },
         close() {
