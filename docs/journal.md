@@ -113,9 +113,15 @@ This is a macOS arm64, Node 25, warm filesystem-cache run. Each tier used eight 
 
 Run `node benchmarks/journal-secondary.ts` for the deterministic synthetic workload, or pass a GeoJSON file as the first argument. The observed USGS response SHA-256 was `caf3563f3f56576516bef1500a02cef64423ea3f21161ff8872e26245e2054a9`; the normalized rows were `3ba247f652733d91c38c84e7f9ca4e196a1f7e3ded84d5d75c324751dd24fa3b`. The next two optional arguments check the raw and normalized hashes in that order. USGS may revise the data; leave the raw hash argument empty to check just the rows.
 
+### Reusing verified primary pages
+
+J5 now keeps up to 16 verified primary pages per open owner, with a 1 MiB budget for reusable page data and decoded directories. A larger page stays readable but is not retained in that cache. An explicit full verification rereads the file. J4 and the on-disk formats are unchanged.
+
+On the same 1,500 USGS rows and an identical tail at 95% of its cap, two before/after runs put the median warm 25-row range at 0.512–0.527 ms before and 0.112–0.114 ms after. Median opening plus the first range was 11.97–12.17 ms before and 11.87–13.15 ms after. This is a repeated-query win, not a startup or all-workload claim. Run the same benchmark against each built binary using `VINDB_BINARY`.
+
 ## What to build next
 
-Cut the cost of warm disk-backed ranges and deep pages, then test crash-safe automatic compaction. A server, users, extra drivers, and native date and binary values come later.
+Reduce work for deep pages, then test crash-safe automatic compaction. A server, users, extra drivers, and native date and binary values come later.
 
 ## Release gates
 
