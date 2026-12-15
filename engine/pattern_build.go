@@ -19,6 +19,10 @@ import (
 // Reject duplicate names even when the spelling differs, e.g. "x" and
 // "\u0078". Keep RawMessage tokens for decimal and signed-zero fidelity.
 func parsePatternSourceRow(raw []byte) (Record, error) {
+	return parsePatternJSONObject(raw, true)
+}
+
+func parsePatternJSONObject(raw []byte, checkNested bool) (Record, error) {
 	if !utf8.Valid(raw) || !validPatternSurrogates(raw) {
 		return nil, fmt.Errorf("invalid UTF-8 or unpaired JSON surrogate")
 	}
@@ -44,7 +48,7 @@ func parsePatternSourceRow(raw []byte) (Record, error) {
 		if len(value) == 0 {
 			return nil, fmt.Errorf("missing JSON value")
 		}
-		if value[0] == '{' || value[0] == '[' {
+		if checkNested && (value[0] == '{' || value[0] == '[') {
 			c := json.NewDecoder(bytes.NewReader(value))
 			c.UseNumber()
 			if e = checkPatternJSON(c, 1); e != nil {

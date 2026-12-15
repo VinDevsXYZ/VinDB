@@ -501,19 +501,38 @@ export async function openPatternPacked(path:string,binary?:string){
         if(meta.ready!==true||typeof meta.collection!=="string"||typeof meta.idField!=="string"||!Number.isSafeInteger(meta.count))throw Error("Invalid VinDB pattern startup reply");
     }catch(e){p.kill();stream.close();throw e;}
     let tail=Promise.resolve<unknown>(undefined);
-    async function readRaw(id:PatternID,field?:string):Promise<string>{
-        if(closed)throw Error("VinDB pattern reader closed");
-        if(!validPatternID(id))throw TypeError("Expected a non-empty string or safe integer ID");
-        if(field!==undefined&&typeof field!=="string")throw TypeError("Expected a field name");
-        const request=JSON.stringify(field===undefined?{id}:{id,field})+"\n";
+    function send(payload:{id:PatternID;field?:string}|{ids:readonly PatternID[];field?:string}):Promise<string>{
+        const request=JSON.stringify(payload)+"\n";
         if(Buffer.byteLength(request)>=(16<<20))throw RangeError("VinDB pattern request too large");
         const pending=tail.then(async()=>{await new Promise<void>((ok,fail)=>p.stdin.write(request,e=>e?fail(e):ok()));return await next();});
         tail=pending.catch(()=>{});
         return pending;
     }
+    async function readRaw(id:PatternID,field?:string):Promise<string>{
+        if(closed)throw Error("VinDB pattern reader closed");
+        if(!validPatternID(id))throw TypeError("Expected a non-empty string or safe integer ID");
+        if(field!==undefined&&typeof field!=="string")throw TypeError("Expected a field name");
+        return send({id,field});
+    }
+    async function readRawBatch(ids:readonly PatternID[],field?:string):Promise<string>{
+        if(closed)throw Error("VinDB pattern reader closed");
+        if(!Array.isArray(ids)||ids.length>256||!Array.from(ids).every(validPatternID))
+            throw TypeError("Expected at most 256 non-empty string or safe integer IDs");
+        if(field!==undefined&&typeof field!=="string")throw TypeError("Expected a field name");
+        return send({ids,field});
+    }
     return {
         collection:meta.collection,idField:meta.idField,count:meta.count,
         readRaw,
+        readRawBatch,
+        async findMany(ids:readonly PatternID[]):Promise<(Document|null)[]>{
+            const v=decodePatternReply<{results:PatternRecordReply[]}>(await readRawBatch(ids));
+            return v.results.map(r=>r.found?r.record:null);
+        },
+        async findFields(ids:readonly PatternID[],field:string):Promise<PatternFieldReply[]>{
+            if(typeof field!=="string")throw TypeError("Expected a field name");
+            return decodePatternReply<{results:PatternFieldReply[]}>(await readRawBatch(ids,field)).results;
+        },
         async findUnique(id:PatternID):Promise<Document|null>{
             const v=decodePatternReply<PatternRecordReply>(await readRaw(id));
             return v.found?v.record:null;

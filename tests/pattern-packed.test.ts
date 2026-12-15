@@ -20,6 +20,13 @@ test("opt-in pattern snapshot keeps typed IDs and separate null, absence and exa
             assert.equal(db.idField,"key");
             assert.deepEqual(await Promise.all([db.findField(1,"value"),db.findField("1","value"),db.findField(0,"value"),db.findUnique("1")]),
                 [{found:true,present:true,value:null},{found:true,present:false},{found:false},{key:"1",exact:32}]);
+            assert.deepEqual(await db.findFields([0,1,"1",1],"value"),[{found:false},{found:true,present:true,value:null},{found:true,present:false},{found:true,present:true,value:null}]);
+            assert.deepEqual(await db.findMany(["1",0,"1"]),[{key:"1",exact:32},null,{key:"1",exact:32}]);
+            assert.deepEqual(await db.findFields([],"value"),[]);
+            assert.deepEqual(await db.findFields(new Array(256).fill(0),"value"),new Array(256).fill({found:false}));
+            assert.match(await db.readRawBatch([1,2],"number"),/"value":9007199254740999/);
+            await assert.rejects(db.findMany(new Array(257).fill(0)),/256/);
+            await assert.rejects(db.findMany(new Array(2)),/valid|256/);
             assert.match(await db.readRaw(1,"exact"),/"value":-0/);
             assert.match(await db.readRaw(2,"number"),/"value":9007199254740999/);
             await assert.rejects(db.findField(2,"number"),/safe number range/);

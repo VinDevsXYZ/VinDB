@@ -59,7 +59,8 @@ Numbers and strings are distinct IDs. The field reply separates missing IDs,
 missing fields and explicit nulls. From TypeScript, use
 `openPatternPacked(path)`, then `findUnique(id)` or `findField(id, field)` on
 the returned reader, and call `close()` when done. It keeps one native process
-open for repeated reads. Exact numeric JSON tokens (including `-0` and trailing
+open for repeated reads. Use `findMany(ids)` or `findFields(ids, field)` for
+a single request of up to 256 IDs (16 MiB reply limit). Exact numeric JSON tokens (including `-0` and trailing
 decimal places) are available through `readRaw(id, field?)`, the CLI or
 NDJSON export; ordinary JavaScript results still use JavaScript numbers.
 

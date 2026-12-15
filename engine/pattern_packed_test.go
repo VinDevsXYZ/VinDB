@@ -375,3 +375,20 @@ func TestPatternVerifiedVDONStreamToCompiledSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestPatternServeBatchBoundKeepsNextRead(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "in.ndjson")
+	if e := os.WriteFile(src, []byte("{\"id\":1,\"value\":\""+strings.Repeat("x", 300<<10)+"\"}\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	dst := filepath.Join(dir, "rows.vindb")
+	patternTestCommand(t, nil, "pack-pattern-jsonl", src, dst, "Events", "id")
+	req := fmt.Sprintf("{\"ids\":[%s1]}\n{\"ids\":[%s0],\"field\":\"id\"}\n{\"id\":1,\"field\":\"id\"}\n", strings.Repeat("1,", 56), strings.Repeat("0,", 256))
+	got := patternTestCommand(t, strings.NewReader(req), "serve-pattern-packed", dst)
+	a := bytes.Split(bytes.TrimSpace(got), []byte{'\n'})
+	if len(a) != 4 || !bytes.Contains(a[1], []byte("16 MiB")) || !bytes.Contains(a[2], []byte("256 IDs")) ||
+		string(a[3]) != "{\"found\":true,\"present\":true,\"value\":1}" {
+		t.Fatalf("bad batch limits or next reply (received %d lines, %d B)", len(a), len(got))
+	}
+}

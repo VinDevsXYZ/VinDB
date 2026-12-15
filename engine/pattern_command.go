@@ -2,10 +2,52 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 )
+
+const patternBatchLimit = 256
+const patternBatchReplyMax = 16 << 20
+
+// Batch output is staged in a bounded buffer. An invalid ID or oversized
+// response rejects the whole request without disrupting the next reply.
+func patternBatch(r *patternNativeReader, raw json.RawMessage, field *string) ([]byte, error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if t, e := d.Token(); e != nil || t != json.Delim('[') {
+		return nil, fmt.Errorf("expected an array of IDs")
+	}
+	b := []byte("{\"results\":[")
+	for n := 0; d.More(); n++ {
+		if n == patternBatchLimit {
+			return nil, fmt.Errorf("expected at most %d IDs", patternBatchLimit)
+		}
+		var id json.RawMessage
+		if e := d.Decode(&id); e != nil {
+			return nil, e
+		}
+		reply, e := r.get(id, field)
+		if e != nil {
+			return nil, e
+		}
+		encoded, e := json.Marshal(reply)
+		if e != nil {
+			return nil, e
+		}
+		if len(b)+len(encoded)+4 > patternBatchReplyMax {
+			return nil, fmt.Errorf("pattern batch reply exceeds 16 MiB; use fewer IDs")
+		}
+		if n > 0 {
+			b = append(b, ',')
+		}
+		b = append(b, encoded...)
+	}
+	if t, e := d.Token(); e != nil || t != json.Delim(']') {
+		return nil, fmt.Errorf("invalid ID array")
+	}
+	return append(b, ']', '}', '\n'), nil
+}
 
 func servePattern(r *patternNativeReader, in io.Reader, out io.Writer) error {
 	enc := json.NewEncoder(out)
@@ -17,29 +59,43 @@ func servePattern(r *patternNativeReader, in io.Reader, out io.Writer) error {
 	}{true, r.m.name, r.m.id, r.m.rows}); e != nil {
 		return e
 	}
+
 	scan := bufio.NewScanner(in)
 	scan.Buffer(make([]byte, 4096), maxRow)
 	for scan.Scan() {
-		req, e := parsePatternSourceRow(scan.Bytes())
+		req, e := parsePatternJSONObject(scan.Bytes(), false)
 		var field *string
+		var reply patternReply
+		var batch []byte
 		if e == nil {
 			if raw, ok := req["field"]; ok {
 				var s string
-				if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil || len(req) != 2 {
+				if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
 					e = fmt.Errorf("invalid field request")
 				} else {
 					field = &s
 				}
-			} else if len(req) != 1 {
+				delete(req, "field")
+			}
+		}
+		if e == nil {
+			switch {
+			case len(req) != 1:
+				e = fmt.Errorf("invalid lookup request")
+			case req["id"] != nil:
+				reply, e = r.get(req["id"], field)
+			case req["ids"] != nil:
+				batch, e = patternBatch(r, req["ids"], field)
+			default:
 				e = fmt.Errorf("invalid lookup request")
 			}
 		}
-		var reply patternReply
-		if e == nil {
-			reply, e = r.get(req["id"], field)
-		}
 		if e != nil {
 			if e = enc.Encode(map[string]string{"error": e.Error()}); e != nil {
+				return e
+			}
+		} else if batch != nil {
+			if _, e = out.Write(batch); e != nil {
 				return e
 			}
 		} else if e = enc.Encode(reply); e != nil {
@@ -48,6 +104,7 @@ func servePattern(r *patternNativeReader, in io.Reader, out io.Writer) error {
 	}
 	return scan.Err()
 }
+
 func patternPackedCommand(args []string, in io.Reader, out io.Writer) error {
 	switch args[0] {
 	case "pack-pattern-jsonl":
