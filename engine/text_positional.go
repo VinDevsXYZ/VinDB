@@ -183,18 +183,32 @@ func writePositional(out io.Writer, all []Input, series bool) error {
 			w.WriteString(field)
 		}
 		w.WriteString(")\n")
+		var spans []seriesSpan
+		blockStart := 0
 		for at, literalUntil := 0, 0; at < len(x.Records); at++ {
 			if series && at == literalUntil {
+				spans = nil
+				blockStart = at
+				available := min(seriesExpandedRows-generatedRows, (seriesExpandedCells-generatedCells)/len(keys))
 				literalUntil = min(at+seriesMax, len(x.Records))
-				n := literalUntil - at
-				if generatedRows+n <= seriesExpandedRows && generatedCells+n*len(keys) <= seriesExpandedCells {
-					if run := detectSeries(x.Records[at:literalUntil], keys, notes); run != nil {
-						w.Write(run)
-						generatedRows += n
-						generatedCells += n * len(keys)
-						at = literalUntil - 1
-						continue
+				if available >= seriesMin {
+					rows := x.Records[at:literalUntil]
+					if run := detectSeries(rows, keys, notes); run != nil {
+						spans = []seriesSpan{{start: 0, count: len(rows), line: run}}
+					} else {
+						spans = findSeriesSpans(rows, keys, notes)
 					}
+				}
+			}
+			if len(spans) > 0 && blockStart+spans[0].start == at {
+				span := spans[0]
+				spans = spans[1:]
+				if generatedRows+span.count <= seriesExpandedRows && generatedCells+span.count*len(keys) <= seriesExpandedCells {
+					w.Write(span.line)
+					generatedRows += span.count
+					generatedCells += span.count * len(keys)
+					at += span.count - 1
+					continue
 				}
 			}
 			row := x.Records[at]

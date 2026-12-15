@@ -97,6 +97,107 @@ func detectSeries(rows []Record, keys []string, notes map[string]string) []byte 
 	return line
 }
 
+// canonicalSeriesCell is a non-allocating probe. Only exact signed JS-safe
+// integer tokens are eligible; a decimal, exponent or negative zero must
+// still go through the unchanged literal writer.
+func canonicalSeriesCell(raw []byte) (int64, bool) {
+	if len(raw) == 0 || len(raw) > 17 {
+		return 0, false
+	}
+	negative := raw[0] == '-'
+	if negative {
+		raw = raw[1:]
+	}
+	if len(raw) == 0 || len(raw) > 16 || raw[0] == '0' && (negative || len(raw) > 1) {
+		return 0, false
+	}
+	var n int64
+	for _, b := range raw {
+		d := b - '0'
+		if d > 9 {
+			return 0, false
+		}
+		n = 10*n + int64(d)
+	}
+	if negative {
+		n = -n
+	}
+	return n, n >= -seriesSafe && n <= seriesSafe
+}
+
+type seriesSpan struct {
+	start, count int
+	line         []byte
+}
+
+// findSeriesSpans tracks the longest quadratic suffix using only two data
+// rows and a column's second difference. A matching run ends before an
+// outlier, not at the next fixed block boundary. An unprofitable candidate
+// leaves its final two rows available to seed a different run. Every emitted
+// span also passes detectSeries' full byte/size check before it can replace
+// literals. Work and memory are bounded by one existing series window.
+func findSeriesSpans(rows []Record, keys []string, notes map[string]string) []seriesSpan {
+	if len(rows) < seriesMin || len(keys) == 0 || len(keys) > seriesWidth {
+		return nil
+	}
+	var result []seriesSpan
+	offer := func(start, end int) bool {
+		if end-start < seriesMin {
+			return false
+		}
+		line := detectSeries(rows[start:end], keys, notes)
+		if line == nil {
+			return false
+		}
+		result = append(result, seriesSpan{start: start, count: end - start, line: line})
+		return true
+	}
+	var before, previous, current, second [seriesWidth]int64
+	start := 0
+	for i, row := range rows {
+		match := true
+		for col, key := range keys {
+			n, ok := canonicalSeriesCell(row[key])
+			if !ok {
+				match = false
+				break
+			}
+			current[col] = n
+		}
+		if !match {
+			offer(start, i)
+			start = i + 1
+			continue
+		}
+		count := i - start
+		if count >= 3 {
+			for col := range keys {
+				if (current[col]-previous[col])-(previous[col]-before[col]) != second[col] {
+					match = false
+					break
+				}
+			}
+			if !match {
+				if offer(start, i) {
+					start = i
+					count = 0
+				} else {
+					start = i - 2
+					count = 2
+				}
+			}
+		}
+		if count == 2 {
+			for col := range keys {
+				second[col] = (current[col] - previous[col]) - (previous[col] - before[col])
+			}
+		}
+		before, previous, current = previous, current, before
+	}
+	offer(start, len(rows))
+	return result
+}
+
 func parseSeries(line string, width int) (int, []seriesCell, error) {
 	if len(line) > 1200 || width < 1 || width > seriesWidth {
 		return 0, nil, fmt.Errorf("invalid series width or length")

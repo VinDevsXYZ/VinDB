@@ -84,15 +84,98 @@ func sameSeriesCatalog(want, got []Input) bool {
 	return true
 }
 
-func TestVDONSeriesLateOutlierFallback(t *testing.T) {
+func TestVDONSeriesLateOutlierStaysLiteral(t *testing.T) {
 	all := seriesFixture("quadratic", seriesMax)
 	all[0].Records[seriesMax-1]["y"] = json.RawMessage("1")
-	var plain, series bytes.Buffer
-	if e := writePositionalCatalog(&plain, all); e != nil {
+	var out bytes.Buffer
+	if e := writePositional(&out, all, true); e != nil {
 		t.Fatal(e)
 	}
-	if e := writePositional(&series, all, true); e != nil || !bytes.Equal(series.Bytes(), plain.Bytes()) {
-		t.Fatalf("late outlier changed ordinary output: %v", e)
+	s := out.String()
+	if !strings.Contains(s, "@series(1023,") || !strings.HasSuffix(s, "  (1023,1)\n") {
+		t.Fatal("expected compact exact prefix and original literal outlier")
+	}
+	got, e := readCatalog(bytes.NewReader(out.Bytes()))
+	if e != nil || !sameSeriesCatalog(all, got) {
+		t.Fatalf("round trip %v", e)
+	}
+}
+
+func TestVDONSeriesSpansHandleSparseIrregularity(t *testing.T) {
+	const n = 10_000
+	all := seriesFixture("quadratic", n)
+	special := []string{"2e-5", "-0", "9007199254740993", "null", "", "1.000", "1E+2", "-9007199254740991"}
+	nextSpecial := 0
+	for i, row := range all[0].Records {
+		m := uint32(i)
+		m = (m ^ (m >> 16)) * 0x7feb352d
+		m = (m ^ (m >> 15)) * 0x846ca68b
+		m ^= m >> 16
+		if m%17 != 0 {
+			continue
+		}
+		if nextSpecial < len(special) {
+			v := special[nextSpecial]
+			if v == "" {
+				delete(row, "y")
+			} else {
+				row["y"] = json.RawMessage(v)
+			}
+			nextSpecial++
+		} else {
+			row["y"] = json.RawMessage(strconv.FormatUint(uint64(m), 10))
+		}
+	}
+	raw, e := json.Marshal(all)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var a, b, plain, decoded bytes.Buffer
+	for _, out := range []*bytes.Buffer{&a, &b} {
+		if e = run([]string{"encode-catalog-series"}, bytes.NewReader(raw), out); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if !bytes.Equal(a.Bytes(), b.Bytes()) {
+		t.Fatal("series output was nondeterministic")
+	}
+	if e = writePositionalCatalog(&plain, all); e != nil {
+		t.Fatal(e)
+	}
+	if strings.Count(a.String(), "@series") < 5 || a.Len() >= plain.Len()*3/4 {
+		t.Fatalf("lost recoverable runs: %d bytes, literal=%d", a.Len(), plain.Len())
+	}
+	if e = run([]string{"decode-catalog"}, bytes.NewReader(a.Bytes()), &decoded); e != nil {
+		t.Fatal(e)
+	}
+	var got []Input
+	if e = json.Unmarshal(decoded.Bytes(), &got); e != nil || !sameSeriesCatalog(all, got) {
+		t.Fatalf("public round trip %v", e)
+	}
+}
+
+func TestVDONSeriesSpansWidthAndIntegerBoundaries(t *testing.T) {
+	for _, raw := range []string{"0", "1", "-1", "9007199254740991", "-9007199254740991"} {
+		want, _ := strconv.ParseInt(raw, 10, 64)
+		if got, ok := canonicalSeriesCell([]byte(raw)); got != want || !ok {
+			t.Fatalf("missed canonical value %q", raw)
+		}
+	}
+	for _, raw := range []string{"", "-", "+1", "00", "-0", "01", "-01", "9007199254740992", "-9007199254740992", "1.0", "1e1", "null", " 1", "1 "} {
+		if _, ok := canonicalSeriesCell([]byte(raw)); ok {
+			t.Fatalf("admitted noncanonical value %q", raw)
+		}
+	}
+	if spans := findSeriesSpans(seriesFixture("quadratic", seriesMax)[0].Records, make([]string, seriesWidth+1), nil); len(spans) != 0 {
+		t.Fatal("attempted oversized block")
+	}
+	all := seriesFixture("irregular", seriesMax*2)
+	var literal, series bytes.Buffer
+	if e := writePositionalCatalog(&literal, all); e != nil {
+		t.Fatal(e)
+	}
+	if e := writePositional(&series, all, true); e != nil || !bytes.Equal(literal.Bytes(), series.Bytes()) {
+		t.Fatalf("non-pattern data changed format: %v", e)
 	}
 }
 
