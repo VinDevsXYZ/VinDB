@@ -237,6 +237,12 @@ async function smokeCLI(repo:string,dir:string,legacy:Lane) {
             project(row,"sample"));
     }
     assert.deepEqual(JSON.parse(await cli("get-pattern-packed",snap,JSON.stringify(missingID),"sample")),{found:false});
+    const pattern=await patternLane(repo);
+    const pending=await pattern.open(snap);
+    try {
+        const values=await Promise.all(rows.flatMap(r=>[pending.record(r.id as ID),pending.field(r.id as ID,"sample")]));
+        assert.deepEqual(values,rows.flatMap(r=>[r,project(r,"sample")]));
+    } finally { await pending.close(); }
     await cli("export-pattern-jsonl",snap,exported);
     const sha256=payloadProof(decodeNDJSON(exported),expected);
     await assert.rejects(async ()=> {
@@ -252,7 +258,7 @@ async function smokeCLI(repo:string,dir:string,legacy:Lane) {
     await assert.rejects(cli("pack-pattern-jsonl",source,snap,schema.collection,schema.idField));
     assert.ok(readFileSync(snap).equals(bytes));
     return {rows:rows.length,sha256,numericStringIDs:true,nullVsAbsent:true,truncatedRejected:true,
-        priorReaderRejected:true,destinationPreserved:true};
+        priorReaderRejected:true,destinationPreserved:true,persistentRepliesVerified:true};
 }
 async function main() {
     const [oldArg,newArg,nArg="12288",pairsArg="3"]=process.argv.slice(2);
@@ -363,4 +369,9 @@ async function main() {
 
 const args=process.argv.slice(2);
 if (args[0]==="--worker") await worker(args[1],args[2],args[3],args[4],args[5]);
+else if (args[0]==="--smoke" && args.length===3) {
+    const dir=mkdtempSync(join(tmpdir(),"ordered-leaf-smoke-"));
+    try { console.log(JSON.stringify(await smokeCLI(resolve(args[2]),dir,await legacyLane(resolve(args[1]))))); }
+    finally { rmSync(dir,{recursive:true,force:true}); }
+}
 else await main();
