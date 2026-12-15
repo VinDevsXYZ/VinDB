@@ -217,10 +217,34 @@ func TestPatternRouteMatchesP5Partition(t *testing.T) {
 	}
 }
 
+func TestPatternSnapshotKeepsSmallLeavesWithinCacheBudget(t *testing.T) {
+	dir := t.TempDir()
+	in, _ := writePatternFixture(t, dir, 12288, true)
+	out := filepath.Join(dir, "cached.vindb")
+	patternTestCommand(t, nil, "pack-pattern-jsonl", in, out, "Readings", "id")
+	f, e := os.Open(out)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer f.Close()
+	r, e := newPatternNativeReader(f)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, p := range r.m.data {
+		if _, _, e = r.at(p.start); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if len(r.cache) != 12 || len(r.recent) != 12 || r.cacheBytes > patternCacheBytes {
+		t.Fatalf("small leaves did not fit the cache: %d %d", len(r.cache), r.cacheBytes)
+	}
+}
+
 func BenchmarkPatternNativePoint(b *testing.B) {
 	for _, dense := range []bool{true, false} {
 		dir := b.TempDir()
-		input, _ := writePatternFixture(b, dir, 8192, dense)
+		input, _ := writePatternFixture(b, dir, 12288, dense)
 		snap := filepath.Join(dir, "rows.vindb")
 		patternTestCommand(b, nil, "pack-pattern-jsonl", input, snap, "Readings", "id")
 		f, e := os.Open(snap)
@@ -231,7 +255,7 @@ func BenchmarkPatternNativePoint(b *testing.B) {
 		if e != nil {
 			b.Fatal(e)
 		}
-		ids := make([]json.RawMessage, 8192)
+		ids := make([]json.RawMessage, 12288)
 		for i := range ids {
 			id := strconv.Itoa(1000 + i)
 			if !dense && i%3 != 0 {
@@ -256,7 +280,7 @@ func BenchmarkPatternNativePoint(b *testing.B) {
 					f = nil
 				}
 				for i := range b.N {
-					v, e := r.get(ids[(i*7919)&8191], f)
+					v, e := r.get(ids[(i*7919)%len(ids)], f)
 					if e != nil || !v.Found {
 						b.Fatal("point read failed", e)
 					}

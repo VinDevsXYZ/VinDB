@@ -34,6 +34,8 @@ const (
 	patternRouteEntry   = 12
 	patternRouteRows    = 4096
 	patternMaxCollision = 256
+	patternCachePages   = 64
+	patternCacheBytes   = 32 << 20
 	patternLiteral      = 0
 	patternOrdered      = 1
 	patternDense        = 1
@@ -321,7 +323,7 @@ func (r *patternNativeReader) at(o uint64) (*patternOpened, int, error) {
 		if e != nil {
 			return nil, 0, fmt.Errorf("data leaf %d: %w", i, e)
 		}
-		for len(r.recent) >= 8 || len(r.recent) > 0 && r.cacheBytes+uint64(p.bytes) > 32<<20 {
+		for len(r.recent) >= patternCachePages || len(r.recent) > 0 && r.cacheBytes+uint64(p.bytes) > patternCacheBytes {
 			low := r.recent[0]
 			r.cacheBytes -= uint64(r.m.data[low].bytes)
 			delete(r.cache, low)
