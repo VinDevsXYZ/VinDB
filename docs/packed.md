@@ -118,3 +118,20 @@ Run `node benchmarks/packed.ts` after building. [Recorded sample](../benchmarks/
 On this workload, packed VinDB outperformed the measured SQLite path on warmed lookups, but **SQLite opened faster**. The difference from the indexed fresh JSON result is small enough to treat as a tie, and a map of already-parsed objects has less work to do. These are application paths with different memory and durability trade-offs, not rankings of languages or engines.
 
 The file occupied 2,977,130 bytes including the index; its protected archive was 3,386,682 bytes. The VDON source used 5,614,398 bytes, minified JSON 9,492,822 bytes, and SQLite 11,526,144 bytes. Keeping both the snapshot and a local protected archive consumes their **sum**. Repetition and field shape affect all ratios. This does not benchmark writes, joins, large working sets, or MongoDB.
+
+## Automatic formula blocks (prototype)
+
+The prototype in `engine/internal/formulablock` accepts a full integer column block. It tries constant, linear and quadratic formulas from three short runs, using up to 24 samples per distinct candidate to discard weak fits. It then checks each value in a surviving candidate. Keep the formula only when it saves space after counting the header and exact exceptions. Otherwise use raw values or subtract the block minimum and bit-pack the differences. A point read computes just the requested value and checks a small sorted list of exceptions.
+
+Measured on 1,024-value synthetic blocks, including headers:
+
+| Block | Prototype baseline | Single-width delta estimate, without a seek index | Automatic |
+|---|---:|---:|---:|
+| Linear | 1,676 B | 20 B | 20 B |
+| Quadratic | 2,700 B | 1,427 B | 28 B |
+| Quadratic with four exceptions | 6,540 B | 6,670 B | 68 B |
+| Full-width random integers | 8,195 B | 8,204 B | 8,195 B |
+
+On an Apple M3 Pro, the median of three local encoder runs was 1.82 µs per random block with detection and 1.69 µs without it. These compare memory-only kernels, not import or disk-read times. The delta numbers are an estimate for one simple encoding, not a Parquet or other engine result. [Parquet's delta encoding](https://parquet.apache.org/docs/file-format/data-pages/encodings/) can use different bit widths across miniblocks.
+
+Run `cd engine && go test -v ./internal/formulablock && go test ./internal/formulablock -run '^$' -bench BenchmarkDetector -benchmem`. The current prototype does not alter any VinDB or VDON file format. It does not fit floating-point data, promise monotonic ranges, or expose a reader for foreign encoded bytes. Test real coordinate and field arrays, floating-point bit identity, and competing compressed formats before integrating it.
