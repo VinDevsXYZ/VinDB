@@ -76,9 +76,9 @@ The first range on a field sorts that field's existing in-memory index. The hand
 
 On macOS arm64 with Node 25, a 25-record range on 50,000 synthetic records took 14.21 ms on its first call and 0.054 ms median over 200 more calls (p95 0.074 ms). The clock starts after opening and writing the fixture. It includes the TypeScript-to-Go round trip, not file open, disk I/O, or a concurrent writer. Repeat with `node benchmarks/journal-range.ts 50000` after building the engine.
 
-## Keep primary-key records on disk
+## Keep records and indexes on disk
 
-If the journal has no secondary indexes, try the opt-in paged format, `VINDBJ4`. The existing writer remains the default. Close the owner and write to a new path:
+The paged journal is opt-in. `page-journal` writes `VINDBJ4` for a primary-only collection or `VINDBJ5` when the schema declares secondary indexes. The existing writer remains the default. Close the owner and write to a new path:
 
 ```sh
 node src/cli.ts page-journal catalog-checkpoint.vj catalog-paged.vj
@@ -89,7 +89,9 @@ Open the new file with `openJournal()`. The reader opens a small directory, seek
 
 Puts, deletes and patches still commit in revision-checked batches and wait for sync before acknowledgment. New writes go into an overlay loaded from an 8 MiB append tail. If that tail is full, the next commit is refused before any bytes are written. Close the owner and run `page-journal` again with a fresh destination to fold the tail into the base. To return to the regular checkpoint format, use `compact-journal` on the latest closed file, rather than reopening an older copy that misses new commits.
 
-Secondary-index collections are rejected at conversion. Their existing equality, range and sort behavior is unchanged on J1–J3. The J4 directory, one verified page, and the write tail still require memory. Export and conversion materialize the collection; they are not bounded-memory operations.
+J5 stores named secondary indexes in checksummed pages tied to the same manifest and base revision as the records. Equality and range reads merge those pages with the current write tail. A patched or deleted row hides its old index entries. Query order and cursor rules are the same as on J1–J3. J5 checks each index page it reads, and full verification compares every posting to the base rows. Older builds cannot open J5.
+
+The directories, cached pages, and write tail still require memory. Export, conversion and J5 full verification can materialize the full base. Deep range pages revisit earlier postings, and equality totals walk all matching postings. The existing primary-only J4 format is unchanged.
 
 ### Startup, memory and read tradeoff
 
@@ -97,9 +99,23 @@ On a Mac arm64 with Node 25, both files held the same 50,000 synthetic documents
 
 In a separate 200-operation sequence with 90% reads and 10% synced patches, median reads took 20 µs (J3) and 65 µs (J4). Both formats took roughly 3 ms per patch. J4 avoids loading the full collection at open; J3 still wins on warm random reads in this fixture. Run `node benchmarks/journal-paged.ts 50000` to repeat the comparison.
 
+### Named indexes under writes
+
+The same 1,500 [USGS event records](https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&starttime=2024-01-01&endtime=2024-02-01&orderby=time-asc&limit=1500) were loaded into J3 and J5. Both indexed integer `time` and `updated`. Corrections, the deletion and padding in the tail were generated for the test. No deletion was inferred from missing events. Padding was kept out of the query results to isolate the cost of replay.
+
+| Tail used | Open + first 25-row range, J3 / J5 p50 | Warm range, J3 / J5 p50 |
+|---|---:|---:|
+| 0 | 6.02 / 3.71 ms | 0.09 / 0.53 ms |
+| 4.00 MiB (50%) | 11.03 / 8.32 ms | 0.09 / 0.52 ms |
+| 7.60 MiB (95%) | 14.90 / 12.23 ms | 0.09 / 0.52 ms |
+
+This is a macOS arm64, Node 25, warm filesystem-cache run. Each tier used eight paired opens and 80 warm reads per format. A separate 90:10 read-to-patch pass at each tier checked the same results under writes. It recorded four synced patches per format per tier, too few to claim a write-speed win. The compact base used 135,696 bytes for J3 and 247,073 bytes for J5 with two on-disk indexes. J5 refused a commit that would exceed the cap without changing the file.
+
+Run `node benchmarks/journal-secondary.ts` for the deterministic synthetic workload, or pass a GeoJSON file as the first argument. The observed USGS response SHA-256 was `caf3563f3f56576516bef1500a02cef64423ea3f21161ff8872e26245e2054a9`; the normalized rows were `3ba247f652733d91c38c84e7f9ca4e196a1f7e3ded84d5d75c324751dd24fa3b`. The next two optional arguments check the raw and normalized hashes in that order. USGS may revise the data; leave the raw hash argument empty to check just the rows.
+
 ## What to build next
 
-Bring named secondary indexes to the paged path without changing query order or revision rules. Measure mixed workloads as the tail approaches its cap, and test crash-safe automatic compaction before offering it. A server, users, extra drivers, and native date and binary values come later.
+Cut the cost of warm disk-backed ranges and deep pages, then test crash-safe automatic compaction. A server, users, extra drivers, and native date and binary values come later.
 
 ## Release gates
 

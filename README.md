@@ -2,7 +2,7 @@
 
 Edit documents in `.vdon`, an indentation-based text format. Compile them to `.vindb` for indexed reads. The TypeScript reader opens the typed snapshot directly in your process, without starting Go or decoding JSON for each lookup. Import and export JSON and supported SQL dumps to move data between tools.
 
-**Status: alpha.** Packed `.vindb` is immutable. For mutable single-writer storage, use the [native VDON journal](docs/journal.md) with atomic commits, field patches, ordered index queries, and verified backups. The extracted v1 TypeScript engine opens legacy collections and is a separate compatibility path. The default journal keeps one collection in memory. [Try the paged journal](docs/journal.md#keep-primary-key-records-on-disk) if you only need the primary index. [Compact a closed journal](docs/journal.md#compact-a-closed-journal) to skip old updates on reopen. Read [journal queries and limits](docs/journal.md#update-fields-and-read-an-indexed-range).
+**Status: alpha.** Packed `.vindb` is immutable. For mutable single-writer storage, use the [native VDON journal](docs/journal.md) with atomic commits, field patches, ordered index queries, and verified backups. The extracted v1 TypeScript engine opens legacy collections and is a separate compatibility path. The default journal keeps one collection in memory. [Try the paged journal](docs/journal.md#keep-records-and-indexes-on-disk) to read records and named indexes from disk. [Compact a closed journal](docs/journal.md#compact-a-closed-journal) to skip old updates on reopen. Read [journal queries and limits](docs/journal.md#update-fields-and-read-an-indexed-range).
 
 ## Try the native formats
 
