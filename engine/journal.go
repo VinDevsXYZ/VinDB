@@ -38,18 +38,19 @@ type journalSetup struct {
 	Indexes    []string `json:"indexes,omitempty"`
 }
 type journal struct {
-	file      *os.File
-	setup     journalSetup
-	revision  uint64
-	rows      map[string]Record
-	indexes   map[string]map[string]map[string]struct{}
-	poisoned  bool
-	recovered int64
-	native    bool
-	observe   func(journalEvent) error
-	ordered   journalOrderedCache
-	cursorKey []byte
-	paged     *pagedJournalBase
+	file            *os.File
+	autoCompactPath string
+	setup           journalSetup
+	revision        uint64
+	rows            map[string]Record
+	indexes         map[string]map[string]map[string]struct{}
+	poisoned        bool
+	recovered       int64
+	native          bool
+	observe         func(journalEvent) error
+	ordered         journalOrderedCache
+	cursorKey       []byte
+	paged           *pagedJournalBase
 }
 type journalRequest struct {
 	Op       string          `json:"op"`
@@ -158,20 +159,52 @@ func initJournal(path string, s journalSetup) error {
 	}
 	return writeNewJournal(path, io.MultiReader(strings.NewReader(nativeJournalMagic), bytes.NewReader(b)))
 }
+
+// An inode lock alone is insufficient: a caller may have opened a file
+// just before its path was atomically replaced. Confirm identity after
+// locking, before replay can repair a tail or an offline reader can copy it.
+func lockCurrentJournalFile(f *os.File, path string, mode int) (os.FileInfo, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("journal must be a regular file")
+	}
+	if err = syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB); err != nil {
+		return nil, err
+	}
+	if err = verifyJournalIdentity(path, st); err != nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		return nil, err
+	}
+	// Refresh size only after acquiring the lock. A previous writer may
+	// have finished a commit between Open and Flock.
+	st, err = f.Stat()
+	if err != nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	}
+	return st, err
+}
+
+func verifyJournalIdentity(path string, descriptor os.FileInfo) error {
+	atPath, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("cannot confirm journal at its path: %w", err)
+	}
+	if !os.SameFile(descriptor, atPath) {
+		return fmt.Errorf("journal was replaced before ownership could be confirmed; retry by path")
+	}
+	return nil
+}
+
 func openJournal(path string) (*journal, error) {
-	f, e := os.OpenFile(path, os.O_RDWR, 0)
+	f, e := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, e
 	}
 	fail := func(e error) (*journal, error) { f.Close(); return nil, e }
-	st, e := f.Stat()
-	if e != nil {
-		return fail(e)
-	}
-	if !st.Mode().IsRegular() {
-		return fail(fmt.Errorf("journal must be a regular file"))
-	}
-	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+	if _, e = lockCurrentJournalFile(f, path, syscall.LOCK_EX); e != nil {
 		return fail(fmt.Errorf("cannot acquire journal writer lock: %w", e))
 	}
 	j := &journal{file: f, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
@@ -448,7 +481,12 @@ func (j *journal) transact(expected *uint64, changes []mutation) error {
 		return e
 	}
 	if j.paged != nil && j.paged.tailBytes+int64(len(b)) > pagedJournalTailLimit {
-		return fmt.Errorf("paged journal tail is full; close and compact into a new file")
+		if j.autoCompactPath == "" || len(b) > pagedJournalTailLimit {
+			return fmt.Errorf("paged journal tail is full; close and compact into a new file")
+		}
+		if e = j.compactOwnedJournal(nil); e != nil {
+			return e
+		}
 	}
 	if _, e = j.file.Write(b); e != nil {
 		j.poisoned = true
@@ -573,19 +611,13 @@ func (j *journal) request(q journalRequest) (map[string]any, error) {
 	return reply, nil
 }
 func restoreJournal(source, target string) error {
-	f, e := os.Open(source)
+	f, e := os.OpenFile(source, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return e
 	}
 	defer f.Close()
-	st, e := f.Stat()
+	st, e := lockCurrentJournalFile(f, source, syscall.LOCK_SH)
 	if e != nil {
-		return e
-	}
-	if !st.Mode().IsRegular() {
-		return fmt.Errorf("backup must be a regular file")
-	}
-	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); e != nil {
 		return e
 	}
 	j := &journal{file: f, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
@@ -600,14 +632,7 @@ func upgradeJournal(source, target string) (*journal, error) {
 		return nil, e
 	}
 	defer f.Close()
-	st, e := f.Stat()
-	if e != nil {
-		return nil, e
-	}
-	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("journal must be a regular file")
-	}
-	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); e != nil {
+	if _, e = lockCurrentJournalFile(f, source, syscall.LOCK_SH); e != nil {
 		return nil, e
 	}
 	src := &journal{file: f, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
@@ -689,7 +714,8 @@ func journalCommand(args []string, in io.Reader, out io.Writer) error {
 		}
 		return restoreJournal(args[1], args[2])
 	}
-	if len(args) != 2 {
+	autoCompact := args[0] == "journal-serve" && len(args) == 3 && args[2] == "--auto-compact"
+	if len(args) != 2 && !autoCompact {
 		return fmt.Errorf("expected one journal path")
 	}
 	path := args[1]
@@ -708,12 +734,12 @@ func journalCommand(args []string, in io.Reader, out io.Writer) error {
 		}
 		return initJournal(path, s)
 	case "journal-verify":
-		f, e := os.Open(path)
+		f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if e != nil {
 			return e
 		}
 		defer f.Close()
-		if e = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); e != nil {
+		if _, e = lockCurrentJournalFile(f, path, syscall.LOCK_SH); e != nil {
 			return e
 		}
 		j := &journal{file: f, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
@@ -730,7 +756,12 @@ func journalCommand(args []string, in io.Reader, out io.Writer) error {
 		if e != nil {
 			return e
 		}
-		defer j.file.Close()
+		defer func() { j.file.Close() }()
+		if autoCompact {
+			if e = j.enableAutoCompact(path); e != nil {
+				return e
+			}
+		}
 		enc := json.NewEncoder(out)
 		if e = enc.Encode(map[string]any{"ready": true, "revision": j.revision, "recoveredTailBytes": j.recovered}); e != nil {
 			return e

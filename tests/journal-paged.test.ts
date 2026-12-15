@@ -139,3 +139,36 @@ test("paged journal preserves acknowledged writes and refuses a full tail before
     }finally{await db.close();}
     assert.deepEqual(await verifyJournal(dst),{revision:2,records:1});
 }));
+
+test("paged journal opt-in compacts at the write cap and preserves records and cursors",async()=>{
+    const dir=await mkdtemp(join(tmpdir(),"vindb-auto-compact-"));
+    const input=join(dir,"source.vj"), path=join(dir,"auto.vj");
+    try{
+        await createJournal(input,{collection:"Rows",idField:"id",indexes:["rank"]});
+        const seed=await openJournal(input);
+        try{await seed.commit(0,[{put:{id:"a",rank:1}},{put:{id:"b",rank:2}}]);}
+        finally{await seed.close();}
+        await pageJournal(input,path);
+        const owner=await openJournal(path,undefined,{autoCompact:true});
+        const pad="x".repeat(1500<<10);
+        try{
+            for(let rev=1;rev<=5;rev++)await owner.commit(rev,[{patch:{id:"a",set:{pad}}}]);
+            const before=await stat(path);
+            const cursor=(await owner.range("rank",{limit:1})).next!;
+            assert.equal((await owner.commit(6,[{patch:{id:"a",set:{pad,rank:3}}}])).revision,7);
+            const after=await stat(path);
+            assert.notEqual(after.ino,before.ino);
+            assert.ok(after.size<before.size);
+            await assert.rejects(owner.range("rank",{after:cursor}),/cursor/);
+            await assert.rejects(openJournal(path),/writer lock/);
+            assert.deepEqual((await owner.range("rank",{limit:5})).records.map(x=>x.id),["b","a"]);
+        }finally{await owner.close();}
+        const reopened=await openJournal(path);
+        try{
+            assert.equal(reopened.startup.revision,7);
+            assert.equal((await reopened.get("a")).record?.pad,pad);
+            assert.equal((await reopened.find("rank",3)).total,1);
+        }finally{await reopened.close();}
+        await assert.rejects(openJournal(input,undefined,{autoCompact:true}),/requires a paged journal/);
+    }finally{await rm(dir,{recursive:true,force:true});}
+});

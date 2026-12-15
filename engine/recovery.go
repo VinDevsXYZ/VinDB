@@ -313,15 +313,9 @@ func protectionCommand(args []string, out io.Writer) error {
 		return err
 	}
 	defer src.Close()
-	if err = syscall.Flock(int(src.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
-		return fmt.Errorf("cannot lock source; use a closed file or backup: %w", err)
-	}
-	info, err := src.Stat()
+	info, err := lockCurrentJournalFile(src, args[1], syscall.LOCK_SH)
 	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("protected source must be a regular file")
+		return fmt.Errorf("cannot lock source; use a closed file or backup: %w", err)
 	}
 	var p protection
 	if checking {

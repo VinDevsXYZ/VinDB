@@ -188,8 +188,10 @@ export class VinDBJournalError extends Error {
     }
 }
 
-export async function openJournal(path: string, binary?: string) {
-    const child = spawn(executable(binary), ["journal-serve", resolve(path)], { stdio: ["pipe", "pipe", "pipe"] });
+export async function openJournal(path: string, binary?: string, options?: {autoCompact?: boolean}) {
+    const args = ["journal-serve", resolve(path)];
+    if (options?.autoCompact) args.push("--auto-compact");
+    const child = spawn(executable(binary), args, { stdio: ["pipe", "pipe", "pipe"] });
     const stream = createInterface({ input: child.stdout });
     const lines = stream[Symbol.asyncIterator]();
     let diagnostic = "";

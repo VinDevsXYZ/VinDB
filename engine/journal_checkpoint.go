@@ -154,15 +154,9 @@ func rewriteClosedJournal(source, target string, paged bool) (journalCompaction,
 		return result, err
 	}
 	defer f.Close()
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
-		return result, fmt.Errorf("close the journal before compacting: %w", err)
-	}
-	st, err := f.Stat()
+	st, err := lockCurrentJournalFile(f, source, syscall.LOCK_SH)
 	if err != nil {
-		return result, err
-	}
-	if !st.Mode().IsRegular() {
-		return result, fmt.Errorf("journal must be a regular file")
+		return result, fmt.Errorf("close the journal before compacting: %w", err)
 	}
 	src := &journal{file: f, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
 	if err = src.replay(false); err != nil {
@@ -182,37 +176,8 @@ func rewriteClosedJournal(source, target string, paged bool) (journalCompaction,
 		if err != nil {
 			return err
 		}
-		verified := &journal{file: dst, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
-		if err := verified.replay(false); err != nil {
+		if _, err := verifyCompactedJournal(dst, src, current); err != nil {
 			return err
-		}
-		actual, err := verified.currentRows()
-		if err != nil {
-			return err
-		}
-		if !verified.native || verified.revision != src.revision || verified.setup.Collection != src.setup.Collection || verified.setup.IDField != src.setup.IDField || !slices.Equal(verified.setup.Indexes, src.setup.Indexes) ||
-			len(actual) != len(current) || (verified.paged == nil && src.paged == nil && !reflect.DeepEqual(verified.indexes, src.indexes)) {
-			return fmt.Errorf("compacted journal verification failed")
-		}
-		for k, old := range current {
-			got, ok := actual[k]
-			if !ok || len(got) != len(old) {
-				return fmt.Errorf("compacted record mismatch")
-			}
-			for field, a := range old {
-				b, ok := got[field]
-				if !ok {
-					return fmt.Errorf("compacted field missing")
-				}
-				x, err := nativeValue(nil, a)
-				if err != nil {
-					return err
-				}
-				y, err := nativeValue(nil, b)
-				if err != nil || !bytes.Equal(x, y) {
-					return fmt.Errorf("compacted value mismatch")
-				}
-			}
 		}
 		info, err := dst.Stat()
 		if err != nil {
@@ -222,4 +187,40 @@ func rewriteClosedJournal(source, target string, paged bool) (journalCompaction,
 		return nil
 	})
 	return result, err
+}
+
+func verifyCompactedJournal(dst *os.File, src *journal, current map[string]Record) (*journal, error) {
+	verified := &journal{file: dst, rows: map[string]Record{}, indexes: map[string]map[string]map[string]struct{}{}}
+	if err := verified.replay(false); err != nil {
+		return nil, err
+	}
+	actual, err := verified.currentRows()
+	if err != nil {
+		return nil, err
+	}
+	if !verified.native || verified.revision != src.revision || verified.setup.Collection != src.setup.Collection || verified.setup.IDField != src.setup.IDField || !slices.Equal(verified.setup.Indexes, src.setup.Indexes) ||
+		len(actual) != len(current) || (verified.paged == nil && src.paged == nil && !reflect.DeepEqual(verified.indexes, src.indexes)) {
+		return nil, fmt.Errorf("compacted journal verification failed")
+	}
+	for k, old := range current {
+		got, ok := actual[k]
+		if !ok || len(got) != len(old) {
+			return nil, fmt.Errorf("compacted record mismatch")
+		}
+		for field, a := range old {
+			b, ok := got[field]
+			if !ok {
+				return nil, fmt.Errorf("compacted field missing")
+			}
+			x, err := nativeValue(nil, a)
+			if err != nil {
+				return nil, err
+			}
+			y, err := nativeValue(nil, b)
+			if err != nil || !bytes.Equal(x, y) {
+				return nil, fmt.Errorf("compacted value mismatch")
+			}
+		}
+	}
+	return verified, nil
 }
