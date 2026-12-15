@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
-    connectCatalogJournal, createCatalogJournal, createJournal, openCatalogJournal, openJournal,
+    compactCatalogJournal, connectCatalogJournal, createCatalogJournal, createJournal, openCatalogJournal, openJournal,
     restoreCatalogJournal, VinDBJournalError,
 } from "../src/api.ts";
 
@@ -197,4 +197,98 @@ test("two independent socket clients share commits without independent file owne
         const reopened = await openCatalogJournal(path);
         try { assert.equal(reopened.startup.revision,9); } finally { await reopened.close(); }
     } finally { await rm(socketDir,{recursive:true,force:true}); }
+}));
+
+const frameEnd = (b:Buffer,at:number)=>at+40+b.readUInt32BE(at);
+test("offline checkpoints preserve all live rows, indexes, revision and the append path",()=>fixture(async dir=>{
+    const source=join(dir,"history.vj"), compact=join(dir,"checkpoint.vj"), backup=join(dir,"backup.vj");
+    await createCatalogJournal(source,schema);
+    const live=await openCatalogJournal(source);
+    try {
+        await assert.rejects(compactCatalogJournal(source,compact),/closed before compaction/);
+        await live.commit(0,[
+            {collection:"Customers",changes:Array.from({length:280},(_,id)=>({put:{id,balance:id,shared:{data:"x".repeat(500)}}}))},
+            {collection:"Orders",changes:[{put:{orderId:1,state:"draft"}},{put:{orderId:2,state:"new"}}]},
+        ]);
+        for (let r=1;r<45;r++) await live.commit(r,[
+            {collection:"Customers",changes:[{patch:{id:5,set:{balance:300+r}}}]},
+            {collection:"Orders",changes:r===1?[{delete:2}]:[{patch:{id:1,set:{state:"p"+r}}}]},
+        ]);
+    } finally { await live.close(); }
+    const original = await readFile(source);
+    const r = await compactCatalogJournal(source,compact);
+    assert.equal(r.revision,45);
+    assert.equal(r.records,281);
+    assert.equal(r.collections,2);
+    assert.equal(r.sourceBytes,original.length);
+    assert.ok(r.checkpointBytes<r.sourceBytes);
+    assert.deepEqual(await readFile(source),original);
+    await assert.rejects(compactCatalogJournal(source,compact),/file exists/i);
+    const checkpoint=await readFile(compact);
+    assert.equal(checkpoint.subarray(0,8).toString(),"VINDBJ7\n");
+    const meta=frameEnd(checkpoint,8), first=frameEnd(checkpoint,meta), other=frameEnd(checkpoint,first);
+    assert.ok(other<checkpoint.length);
+    for(const [name,broken] of [
+        ["shortmeta",checkpoint.subarray(0,meta+30)],
+        ["tornchunk",checkpoint.subarray(0,first+45)],
+        ["missingchunk",Buffer.concat([checkpoint.subarray(0,first),checkpoint.subarray(other)])],
+        ["truncated",checkpoint.subarray(0,checkpoint.length-1)],
+    ] as const){
+        const path=join(dir,name+".vj");
+        await writeFile(path,broken);
+        await assert.rejects(openCatalogJournal(path),/checkpoint/i);
+        await assert.rejects(compactCatalogJournal(path,join(dir,name+"-output.vj")),/checkpoint/i);
+        assert.deepEqual(await readFile(path),broken);
+    }
+    {
+        const bad=Buffer.from(checkpoint), path=join(dir,"mutated-checkpoint.vj");
+        bad[other+40] ^= 1;
+        await writeFile(path,bad);
+        await assert.rejects(openCatalogJournal(path),/checkpoint.*checksum/i);
+        const substituted=Buffer.from(checkpoint);
+        // Change the schema to another valid name and recompute its frame hash.
+        // This must still fail because the checkpoint binds the schema too.
+        const schemaRaw=substituted.subarray(48,meta);
+        const at=schemaRaw.indexOf("Orders");
+        assert.ok(at>=0);
+        schemaRaw.write("Orders".toUpperCase(),at);
+        createHash("sha256").update(schemaRaw).digest().copy(substituted,16);
+        await writeFile(path,substituted);
+        await assert.rejects(openCatalogJournal(path),/checkpoint content mismatch/);
+    }
+    const db=await openCatalogJournal(compact);
+    let receipt: Awaited<ReturnType<typeof db.backup>>;
+    try {
+        assert.equal(db.startup.revision,45);
+        assert.equal((await db.collection("Orders").get(2)).record,null);
+        assert.equal((await db.collection("Orders").find("state","p44")).total,1);
+        assert.deepEqual((await db.collection("Customers").range("balance",{gte:340})).records.map(row=>row.id),[5]);
+        await assert.rejects(db.commit(2,[{collection:"Orders",changes:[{delete:1}]}]),/revision conflict/);
+        await db.commit(45,[{collection:"Orders",changes:[{patch:{id:1,set:{state:"paid"}}}]}]);
+        receipt=await db.backup(backup);
+        assert.equal(receipt.revision,46);
+    } finally { await db.close(); }
+    await appendFile(compact,Buffer.from([0,0,0]));
+    const reopened=await openCatalogJournal(compact);
+    try {
+        assert.equal(reopened.startup.recoveredTailBytes,3);
+        assert.equal((await reopened.collection("Orders").get(1)).record?.state,"paid");
+    } finally { await reopened.close(); }
+    const restored=join(dir,"restored.vj");
+    assert.deepEqual(await restoreCatalogJournal(backup,restored,receipt!.sha256),receipt!);
+    const recompressed=await compactCatalogJournal(restored,join(dir,"second.vj"));
+    assert.equal(recompressed.revision,46);
+}));
+
+test("a checkpoint can preserve an empty schema at revision zero",()=>fixture(async dir=>{
+    const source=join(dir,"empty.vj"),compact=join(dir,"empty-checkpoint.vj");
+    await createCatalogJournal(source,schema);
+    const r=await compactCatalogJournal(source,compact);
+    assert.equal(r.revision,0);
+    assert.equal(r.records,0);
+    const db=await openCatalogJournal(compact);
+    try{
+        assert.deepEqual(db.startup.collections,["Customers","Orders"]);
+        await db.commit(0,[{collection:"Orders",changes:[{put:{orderId:1,state:"new"}}]}]);
+    } finally { await db.close(); }
 }));

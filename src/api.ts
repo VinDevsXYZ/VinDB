@@ -302,6 +302,11 @@ export type CatalogBackupReceipt = { revision: number; sha256: string; bytes: nu
 export const createCatalogJournal = (path: string, schema: readonly JournalSchema[], binary?: string) =>
     command(["journal-catalog-init",resolve(path)], JSON.stringify(schema), binary);
 
+/** Write a verified checkpoint at a new path; never modify the closed source. */
+export const compactCatalogJournal = async (source: string, destination: string, binary?: string): Promise<{
+    revision:number; collections:number; records:number; sourceBytes:number; checkpointBytes:number;
+}> => JSON.parse(await nativeOutput(["journal-catalog-compact",resolve(source),resolve(destination)],undefined,binary));
+
 /** Install a verified copy at a fresh path. The caller must fence the old writer. */
 export const restoreCatalogJournal = async (backup: string, destination: string, sha256: string, binary?: string): Promise<CatalogBackupReceipt> =>
     JSON.parse(await nativeOutput(["journal-catalog-restore",resolve(backup),resolve(destination),sha256],undefined,binary));

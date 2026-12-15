@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -88,72 +87,56 @@ func initCatalog(path string, schema []journalSetup) error {
 	return writeNewJournal(path, io.MultiReader(strings.NewReader(catalogMagic), bytes.NewReader(b)))
 }
 
-// The first frame is schema. Each subsequent frame is exactly one transaction,
-// including its changes for every touched collection. A partial frame is never applied.
+// The schema stands alone, followed by a mandatory checkpoint for J7.
+// A torn final transaction may be repaired, never a schema or checkpoint.
 func (c *catalogJournal) replay(repair bool) error {
 	st, err := c.file.Stat()
 	if err != nil {
 		return err
 	}
 	var magic [len(catalogMagic)]byte
-	if _, err = c.file.ReadAt(magic[:], 0); err != nil || string(magic[:]) != catalogMagic {
+	if _, err = c.file.ReadAt(magic[:], 0); err != nil ||
+		(string(magic[:]) != catalogMagic && string(magic[:]) != catalogCheckpointMagic) {
 		return fmt.Errorf("invalid catalog journal header")
 	}
-	start := int64(len(magic))
-	var hdr [8 + sha256.Size]byte
-	pos := start
-	for pos < st.Size() {
-		remaining := st.Size() - pos
-		if remaining < 8 {
-			break
-		}
-		if _, err = c.file.ReadAt(hdr[:8], pos); err != nil {
-			return err
-		}
-		n := binary.BigEndian.Uint32(hdr[:])
-		if n == 0 || n > maxRow || (pos == start && n > 65536) || binary.BigEndian.Uint32(hdr[4:]) != ^n {
-			return fmt.Errorf("invalid catalog frame header at %d", pos)
-		}
-		if remaining < int64(len(hdr))+int64(n) {
-			break
-		}
-		if _, err = c.file.ReadAt(hdr[8:], pos+8); err != nil {
-			return err
-		}
-		p := make([]byte, n)
-		if _, err = c.file.ReadAt(p, pos+int64(len(hdr))); err != nil {
-			return err
-		}
-		h := sha256.Sum256(p)
-		if !bytes.Equal(h[:], hdr[8:]) {
-			return fmt.Errorf("catalog frame checksum mismatch at %d", pos)
-		}
-		if pos == start {
-			var schema []journalSetup
-			if err = strictJSON(p, &schema); err != nil {
-				return err
-			}
-			if err = c.installSchema(schema); err != nil {
-				return err
-			}
-		} else {
-			rev, batches, err := decodeCatalogTx(p, len(c.collections))
-			if err != nil {
-				return err
-			}
-			if rev != c.revision+1 {
-				return fmt.Errorf("invalid catalog revision order")
-			}
-			ready, err := c.prepare(batches)
-			if err != nil {
-				return err
-			}
-			c.apply(rev, ready)
-		}
-		pos += int64(len(hdr)) + int64(n)
+	p, pos, err := readCatalogFrame(c.file, int64(len(magic)), st.Size(), 65536)
+	if err != nil {
+		return fmt.Errorf("missing or invalid catalog schema: %w", err)
 	}
-	if pos == start {
-		return fmt.Errorf("missing catalog schema")
+	var schema []journalSetup
+	if err = strictJSON(p, &schema); err != nil {
+		return err
+	}
+	if err = c.installSchema(schema); err != nil {
+		return err
+	}
+	if string(magic[:]) == catalogCheckpointMagic {
+		pos, err = c.loadCheckpoint(pos, st.Size(), p)
+		if err != nil {
+			return err
+		}
+	}
+	for pos < st.Size() {
+		p, next, err := readCatalogFrame(c.file, pos, st.Size(), maxRow)
+		if err == io.ErrUnexpectedEOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		rev, batches, err := decodeCatalogTx(p, len(c.collections))
+		if err != nil {
+			return err
+		}
+		if rev != c.revision+1 {
+			return fmt.Errorf("invalid catalog revision order")
+		}
+		ready, err := c.prepare(batches)
+		if err != nil {
+			return err
+		}
+		c.apply(rev, ready)
+		pos = next
 	}
 	if pos != st.Size() {
 		if !repair {
@@ -399,6 +382,15 @@ func catalogJournalCommand(args []string, in io.Reader, out io.Writer) error {
 			return err
 		}
 		return initCatalog(path, schema)
+	case "journal-catalog-compact":
+		if len(args) != 3 {
+			return fmt.Errorf("expected closed source and new destination paths")
+		}
+		r, err := compactCatalog(path, args[2])
+		if err != nil {
+			return err
+		}
+		return enc.Encode(r)
 	case "journal-catalog-restore":
 		if len(args) != 4 {
 			return fmt.Errorf("expected backup, new path and trusted SHA-256")
