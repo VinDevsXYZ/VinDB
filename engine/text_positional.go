@@ -89,6 +89,10 @@ func writePositional(out io.Writer, all []Input, series bool) error {
 				return fmt.Errorf("duplicate record ID")
 			}
 			ids[id] = true
+			// Only sort if this row could reach the cap. Before that point
+			// every eligible new value fits, regardless of map iteration order.
+			boundary := len(counts) < positionalSearchLimit && len(counts)+len(row)-1 > positionalSearchLimit
+			var pending []string
 			for k, v := range row {
 				if k == x.IDField {
 					continue
@@ -105,8 +109,18 @@ func writePositional(out io.Writer, all []Input, series bool) error {
 				}
 				if n := counts[string(v)]; n > 0 {
 					counts[string(v)] = n + 1
+				} else if boundary {
+					pending = append(pending, string(v))
 				} else if len(counts) < positionalSearchLimit {
 					counts[string(v)] = 1
+				}
+			}
+			if len(pending) != 0 {
+				sort.Strings(pending)
+				for _, v := range pending {
+					if n := counts[v]; n > 0 || len(counts) < positionalSearchLimit {
+						counts[v] = n + 1
+					}
 				}
 			}
 		}

@@ -59,6 +59,49 @@ func TestPositionalCatalog(t *testing.T) {
 	}
 }
 
+func TestPositionalCandidateCapDeterminism(t *testing.T) {
+	rows := []Record{}
+	add := func(tokens ...string) {
+		row := Record{"id": json.RawMessage(fmt.Sprintf("%d", len(rows)))}
+		for i, v := range tokens {
+			row[fmt.Sprintf("v%d", i)] = json.RawMessage(fmt.Sprintf("%q", v))
+		}
+		rows = append(rows, row)
+	}
+	for i := 0; i < positionalSearchLimit-2; i++ {
+		add(fmt.Sprintf("unique candidate %05d", i))
+	}
+	for i := 0; i < 8; i++ {
+		add("long value aardvark", "long value zebra", "long value bear", "long value aardvark", "long value cow")
+	}
+	for i := positionalSearchLimit - 2; i < 2*positionalSearchLimit+50; i++ {
+		add(fmt.Sprintf("unique candidate %05d", i))
+	}
+	all := []Input{{Collection: "Items", IDField: "id", Records: rows}}
+	var want bytes.Buffer
+	if e := writePositionalCatalog(&want, all); e != nil {
+		t.Fatal(e)
+	}
+	text := want.String()
+	if !strings.Contains(text, "^2 = 'long value aardvark'\n^3 = 'long value bear'\n") ||
+		strings.Contains(text, "^4 = ") {
+		t.Fatal("expected deterministic admissions including a repeated value in the cap-crossing row")
+	}
+	for _, series := range []bool{false, true} {
+		for i := 0; i < 6; i++ {
+			var got bytes.Buffer
+			if e := writePositional(&got, all, series); e != nil || !bytes.Equal(got.Bytes(), want.Bytes()) {
+				t.Fatalf("deterministic series=%t trial %d: %v", series, i, e)
+			}
+		}
+	}
+	got, e := readCatalog(bytes.NewReader(want.Bytes()))
+	if e != nil {
+		t.Fatal(e)
+	}
+	verifySame(t, all, got)
+}
+
 func TestPositionalCatalogRejects(t *testing.T) {
 	for _, src := range []string{
 		"T(id):\n  @columns(id,id)\n",
