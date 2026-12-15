@@ -605,7 +605,7 @@ func (d *DB) get(id string) (Record, error) {
 	return out, nil
 }
 func run(args []string, in io.Reader, out io.Writer) error {
-	if len(args) == 1 && args[0] == "encode-catalog-positional" {
+	if len(args) == 1 && (args[0] == "encode-catalog-positional" || args[0] == "encode-catalog-series") {
 		return textCommand(args[0], in, out)
 	}
 	if len(args) > 0 && (args[0] == "snapshot-hash" || args[0] == "rewrite" || args[0] == "rollback") {

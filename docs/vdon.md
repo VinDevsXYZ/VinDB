@@ -53,3 +53,22 @@ Reproduce the four 100,000-row JSON comparisons from `engine` with `GOMAXPROCS=2
 The existing keyed writer remains the default. It counts up to 8,192 distinct eligible raw values and investigates at most 256 nested objects for deltas. If the search cannot prove savings, it writes an ordinary literal. Nested JSON values with ordinary field names go through a native scanner without materializing a generic value tree; escaped or duplicate keys and unusually wide objects use the general parser. Scalar numbers stay exact, including their source precision. Bounded search can produce fewer anchors without changing the data.
 
 On the 100,000-record native Go matrix (Mac M3 Pro), the unique-nested case took 120 ms to write versus 2,259 ms in the earlier VDON run and 108 ms for JSON in the new run. The keyed output was still larger than JSON in that case. Use the opt-in positional layout when reducing recurring field overhead matters. Reproduce from `engine` with `GOMAXPROCS=2 VINDB_TEXT_MATRIX=1 go test -run '^TestVDONTextMatrix$' -v -count=1`.
+
+## Exact arithmetic runs
+
+Opt in with `bin/vindb encode-catalog-series < data.json` or `formatVDONSeriesCatalog(input)`. A run is an alternative to ordinary positional rows:
+
+```vdon
+Points(id):
+  @columns(id,height)
+  @series(8,(0,1,0),(10,3,2))
+  (8,81)
+```
+
+The tuples give each column's start, first difference and second difference. This example stores IDs 0 to 7 and heights 10, 13, 18, 25, 34, 45, 58 and 73 before the literal row. It is a data directive, not executable code.
+
+The writer considers independent blocks of up to 1,024 rows and only stores a run if every column is a canonical safe integer, every original value is reproduced exactly, and the directive is shorter than the positional rows. Unmatched blocks are written as ordinary rows. The first implementation does not detect across blocks, compress an individual column of mixed data, or approximate decimals. Negative zero, exponents, large integers, missing cells and null stay literal. The reader rejects out-of-range arithmetic, duplicate IDs, and runs that would exceed the expansion budget. Existing format functions still write their original syntax. Older engines do not read the new directive.
+
+The text decoder expands the runs. You can pack the result into ordinary indexed VinDB and use the existing random lookup API; the compiled representation is unchanged. This version does not seek directly into a VDON file or store formulas in compiled snapshots.
+
+To compare against positional text on 100,000 synthetic integer records, run `GOMAXPROCS=2 VINDB_SERIES_MATRIX=1 go test -run '^TestVDONSeriesMatrix$' -v -count=1` from `engine`. The benchmark includes a quadratic fixture, alternating quadratic and irregular blocks, and entirely irregular data. It verifies every field byte for byte.

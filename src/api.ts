@@ -164,6 +164,10 @@ export const formatVDONCatalog = async (input: readonly BuildInput[], binary?: s
 export const formatVDONPositionalCatalog = (input: readonly BuildInput[], binary?: string) =>
     nativeOutput(["encode-catalog-positional"],JSON.stringify(input),binary);
 
+/** Opt in to exact arithmetic runs in positional catalogs. */
+export const formatVDONSeriesCatalog = (input: readonly BuildInput[], binary?: string) =>
+    nativeOutput(["encode-catalog-series"],JSON.stringify(input),binary);
+
 export type JournalPatch = { id: string | number; set?: Document; unset?: readonly string[] };
 export type JournalChange = { put: Document } | { delete: string | number } | { patch: JournalPatch };
 export type JournalScalar = string | number | boolean | null;

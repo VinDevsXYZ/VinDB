@@ -61,6 +61,10 @@ func appendPositionalValue(dst []byte, v json.RawMessage) ([]byte, error) {
 }
 
 func writePositionalCatalog(out io.Writer, all []Input) error {
+	return writePositional(out, all, false)
+}
+
+func writePositional(out io.Writer, all []Input, series bool) error {
 	if len(all) == 0 {
 		return fmt.Errorf("empty VDON catalog")
 	}
@@ -147,6 +151,7 @@ func writePositionalCatalog(out io.Writer, all []Input) error {
 		w.WriteByte('\n')
 	}
 	var line []byte
+	generatedRows, generatedCells := 0, 0
 	for i, x := range all {
 		keys := fields[i]
 		w.WriteString(x.Collection + "(" + fieldText(x.IDField) + "):\n")
@@ -164,7 +169,21 @@ func writePositionalCatalog(out io.Writer, all []Input) error {
 			w.WriteString(field)
 		}
 		w.WriteString(")\n")
-		for _, row := range x.Records {
+		for at, literalUntil := 0, 0; at < len(x.Records); at++ {
+			if series && at == literalUntil {
+				literalUntil = min(at+seriesMax, len(x.Records))
+				n := literalUntil - at
+				if generatedRows+n <= seriesExpandedRows && generatedCells+n*len(keys) <= seriesExpandedCells {
+					if run := detectSeries(x.Records[at:literalUntil], keys, notes); run != nil {
+						w.Write(run)
+						generatedRows += n
+						generatedCells += n * len(keys)
+						at = literalUntil - 1
+						continue
+					}
+				}
+			}
+			row := x.Records[at]
 			line = append(line[:0], "  ("...)
 			last := len(keys) - 1
 			for last > 0 {

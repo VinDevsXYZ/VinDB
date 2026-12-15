@@ -201,6 +201,7 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 		return nil
 	}
 	var columns []string
+	generatedRows, generatedCells := 0, 0
 	recordLine := 0
 	for line := 1; s.Scan(); line++ {
 		v := strings.TrimRight(s.Text(), "\r")
@@ -260,6 +261,24 @@ func readCatalogBounded(in io.Reader, budget *scriptBudget) ([]Input, error) {
 			continue
 		}
 		if columns != nil {
+			if strings.HasPrefix(v, seriesMarker) {
+				n, cells, e := parseSeries(v, len(columns))
+				if e == nil && (generatedRows+n > seriesExpandedRows || generatedCells+n*len(columns) > seriesExpandedCells) {
+					e = fmt.Errorf("series expansion exceeds catalog limit")
+				}
+				for i := 0; e == nil && i < n; i++ {
+					row, e = nextSeriesRow(cells, columns, budget)
+					if e == nil {
+						e = finish()
+					}
+				}
+				if e != nil {
+					return nil, fmt.Errorf("line %d: %w", line, e)
+				}
+				generatedRows += n
+				generatedCells += n * len(columns)
+				continue
+			}
 			if !strings.HasPrefix(v, "  (") {
 				return nil, fmt.Errorf("line %d: expected positional row", line)
 			}
@@ -339,7 +358,7 @@ func textCommand(cmd string, in io.Reader, out io.Writer) error {
 	}
 	d := json.NewDecoder(in)
 	var all []Input
-	if cmd == "encode-catalog" || cmd == "encode-catalog-positional" {
+	if cmd == "encode-catalog" || cmd == "encode-catalog-positional" || cmd == "encode-catalog-series" {
 		if e := d.Decode(&all); e != nil {
 			return e
 		}
@@ -356,6 +375,9 @@ func textCommand(cmd string, in io.Reader, out io.Writer) error {
 	}
 	if cmd == "encode-catalog-positional" {
 		return writePositionalCatalog(out, all)
+	}
+	if cmd == "encode-catalog-series" {
+		return writePositional(out, all, true)
 	}
 	return writeCatalog(out, all)
 }

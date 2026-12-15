@@ -1,0 +1,173 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func seriesFixture(kind string, n int) []Input {
+	rows := make([]Record, n)
+	for i := range rows {
+		noise := int64(uint64(i+1) * 0x517cc1b727220a95 >> 32)
+		y := int64(i*i*11 - i*17 - 14)
+		if kind == "irregular" || kind == "mixed" && i/seriesMax%2 == 1 {
+			y = noise
+		}
+		rows[i] = Record{"id": json.RawMessage(strconv.Itoa(i)), "y": json.RawMessage(strconv.FormatInt(y, 10))}
+	}
+	return []Input{{"Series", "id", rows}}
+}
+
+func TestVDONSeriesRoundTrip(t *testing.T) {
+	all := seriesFixture("mixed", seriesMax*3)
+	for i, special := range []string{"2e-5", "-0", "9007199254740993", "null", "", "1.000", "1E+2"} {
+		if special == "" {
+			delete(all[0].Records[seriesMax+i], "y")
+		} else {
+			all[0].Records[seriesMax+i]["y"] = json.RawMessage(special)
+		}
+	}
+	raw, _ := json.Marshal(all)
+	var encoded bytes.Buffer
+	if e := run([]string{"encode-catalog-series"}, bytes.NewReader(raw), &encoded); e != nil {
+		t.Fatal(e)
+	}
+	if n := strings.Count(encoded.String(), "@series"); n != 2 {
+		t.Fatalf("found %d arithmetic runs", n)
+	}
+	got, e := readCatalog(bytes.NewReader(encoded.Bytes()))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !sameSeriesCatalog(all, got) {
+		t.Fatal("literal or generated raw bytes changed")
+	}
+	var exported bytes.Buffer
+	if e := run([]string{"decode-catalog"}, bytes.NewReader(encoded.Bytes()), &exported); e != nil {
+		t.Fatal(e)
+	}
+	if e := json.Unmarshal(exported.Bytes(), &got); e != nil || !sameSeriesCatalog(all, got) {
+		t.Fatalf("public decode mismatch: %v", e)
+	}
+	mutated := got[0].Records[0]
+	mutated["id"][0] = '9'
+	if string(mutated["y"]) != "-14" || string(got[0].Records[1]["id"]) != "1" {
+		t.Fatal("cell or row aliases were mutated")
+	}
+}
+
+func sameSeriesCatalog(want, got []Input) bool {
+	if len(want) != len(got) {
+		return false
+	}
+	for i, x := range want {
+		if x.Collection != got[i].Collection || x.IDField != got[i].IDField || len(x.Records) != len(got[i].Records) {
+			return false
+		}
+		for j, r := range x.Records {
+			gr := got[i].Records[j]
+			if len(r) != len(gr) {
+				return false
+			}
+			for k, v := range r {
+				if !bytes.Equal(v, gr[k]) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func TestVDONSeriesLateOutlierFallback(t *testing.T) {
+	all := seriesFixture("quadratic", seriesMax)
+	all[0].Records[seriesMax-1]["y"] = json.RawMessage("1")
+	var plain, series bytes.Buffer
+	if e := writePositionalCatalog(&plain, all); e != nil {
+		t.Fatal(e)
+	}
+	if e := writePositional(&series, all, true); e != nil || !bytes.Equal(series.Bytes(), plain.Bytes()) {
+		t.Fatalf("late outlier changed ordinary output: %v", e)
+	}
+}
+
+func TestVDONSeriesRejections(t *testing.T) {
+	for _, line := range []string{
+		"@series(1025,(0,1,0),(0,1,0))",
+		"@series(8,(0,1,0))",
+		"@series(8,(0,0,0),(0,1,0))",
+		"@series(8,(0,1,0),(9007199254740991,1,0))",
+		"@series(8,(0,1,0),(-9007199254740991,-1,0))",
+		"@series(8,(0,1,0),(0,1,1e0))",
+		"@series(8,(0,1,0),(0,1,36028797018963965))",
+		"@series(8,(0,1,0),(0,1,0)) extra",
+		"@series(8,(0,1,0),(0,1,0))\n  (7,10)",
+	} {
+		if _, e := readCatalog(strings.NewReader("S(id):\n  @columns(id,y)\n  " + line + "\n")); e == nil {
+			t.Fatalf("accepted %s", line)
+		}
+	}
+	src := "S(id):\n  @columns(id,y)\n  @series(1024,(0,1,0),(0,1,0))\n"
+	if _, e := readCatalogBounded(strings.NewReader(src), &scriptBudget{values: 2047, bytes: 1 << 20, scanned: 1 << 20}); e == nil {
+		t.Fatal("interpreter ignored expanded value budget")
+	}
+}
+
+func TestVDONSeriesMatrix(t *testing.T) {
+	if os.Getenv("VINDB_SERIES_MATRIX") != "1" {
+		t.Skip("set VINDB_SERIES_MATRIX=1 for measurements")
+	}
+	for _, kind := range []string{"quadratic", "mixed", "irregular"} {
+		t.Run(kind, func(t *testing.T) {
+			all := seriesFixture(kind, 100_000)
+			var positional, series bytes.Buffer
+			if e := writePositionalCatalog(&positional, all); e != nil {
+				t.Fatal(e)
+			}
+			if e := writePositional(&series, all, true); e != nil {
+				t.Fatal(e)
+			}
+			got, e := readCatalog(bytes.NewReader(series.Bytes()))
+			if e != nil || !sameSeriesCatalog(all, got) {
+				t.Fatalf("round trip %v", e)
+			}
+			if kind == "irregular" && !bytes.Equal(series.Bytes(), positional.Bytes()) {
+				t.Fatal("irregular output changed")
+			}
+			pw, sw := seriesTimes(t, 6, func(series bool) error {
+				return writePositional(&bytes.Buffer{}, all, series)
+			})
+			pr, sr := seriesTimes(t, 6, func(s bool) error {
+				data := &positional
+				if s {
+					data = &series
+				}
+				_, err := readCatalog(bytes.NewReader(data.Bytes()))
+				return err
+			})
+			t.Logf("%s bytes=%d/%d write_ms=%v/%v decode_ms=%v/%v", kind, positional.Len(), series.Len(), pw, sw, pr, sr)
+		})
+	}
+}
+
+func seriesTimes(t *testing.T, n int, f func(bool) error) (string, string) {
+	t.Helper()
+	var p, s []float64
+	for i := 0; i < n; i++ {
+		for j := 0; j < 2; j++ {
+			series := (i+j)%2 != 0
+			stats := inProc(t, func() error { return f(series) })
+			if series {
+				s = append(s, stats.P50Ms)
+			} else {
+				p = append(p, stats.P50Ms)
+			}
+		}
+	}
+	return fmt.Sprint(p), fmt.Sprint(s)
+}
