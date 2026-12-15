@@ -159,3 +159,66 @@ Do not route real messages, payments or accounts to this preview. Next pilot is 
 ## Native journal codec measurement
 
 On Apple M3 Pro with Go 1.24.4, three runs of `cd engine && go test -run '^$' -bench BenchmarkJournalFormats -benchmem -count=3` encoded, framed and decoded the same two-document batch. Legacy JSON: 395 bytes/frame, 5.98–6.05 µs/op. Native typed VDON: 300 bytes/frame, 3.67–3.73 µs/op. These measurements exclude file writes and `F_FULLFSYNC`; don't read the codec result as a commit-latency gain. No checksum or durability guarantee was removed.
+
+## Multiple collections in one writable file
+
+Use an opt-in catalog journal (`VINDBJ6`) when a change must reach more than one collection together. Existing J1–J5 files keep their original APIs and formats.
+
+```ts
+import { createCatalogJournal, openCatalogJournal } from "./src/api.ts";
+
+await createCatalogJournal("./shop.vj", [
+    {collection:"Customers", idField:"id", indexes:["balance"]},
+    {collection:"Orders", idField:"id", indexes:["state"]},
+]);
+
+const db = await openCatalogJournal("./shop.vj");
+try {
+    const {revision} = await db.getMany([
+        {collection:"Customers", id:7},
+        {collection:"Orders", id:"A12"},
+    ]);
+    await db.commit(revision, [
+        {collection:"Customers", changes:[{put:{id:7, balance:20}}]},
+        {collection:"Orders", changes:[{put:{id:"A12", state:"paid"}}]},
+    ]);
+    console.log((await db.collection("Orders").get("A12")).record);
+} finally {
+    await db.close();
+}
+```
+
+The commit is one checksummed frame and one file sync. A crash cannot leave one collection committed and the other rolled back. The revision check is global, so a racing commit can require a retry even when it touched a different collection. Read both records in one `db.getMany()` to get a consistent revision; separate calls can see different commits. A range cursor is scoped to its collection and invalidates when that collection changes or the engine restarts.
+
+- **Exact IDs:** the engine selects the collection and then looks up the typed ID directly. Numeric `7` and string `"7"` are different. Batch reads return requested order, duplicates and `null` for misses. No collection scan or transaction replay on the read path.
+- **Shared values and deltas:** if the exact same eligible field value appears more than once in a commit, even across collections, the first stores the value and the rest store a small reference. This is the binary version of the `^2` idea, not new handwritten VDON syntax. References never cross a transaction boundary. A `patch` logs the ID, fields to set, and fields to unset instead of rewriting the complete row. A patch cannot change the ID.
+- **Limits:** schema fixed at creation; up to 256 collections, 10,000 changes per transaction, 16 MiB per frame and 256 IDs per batch read. Live rows and indexes are still held in RAM, and open replays the file. J1–J5 checkpoint, compaction and parity tools do not operate on J6. Use J5 for workloads that need its current disk-backed indexes and checkpointing.
+
+### Share the writer on one machine
+
+Embedded use starts one owner process per file. Separate application processes may talk to that same owner over a private Unix socket instead of trying to own the file themselves:
+
+```sh
+mkdir -m 700 /tmp/vindb-demo
+bin/vindb journal-catalog-listen ./shop.vj /tmp/vindb-demo/c
+```
+
+Use `connectCatalogJournal("/tmp/vindb-demo/c")` with the same TypeScript API. It accepts up to 32 local client connections and serializes commits. The socket is for trusted clients running as the owner user, not a network or multi-tenant interface. Run under a supervisor if you want restart on process failure. After a hard kill, remove a stale socket only after confirming that its owner has stopped. If storage returns an uncertain write outcome, the owner stops accepting operations; stop it, reopen and check the committed revision before retrying.
+
+### Move a verified copy to another host
+
+`db.backup(freshPath)` returns `{revision, sha256, bytes}`. It writes and verifies a complete, committed copy, never overwrites a destination, and pauses operations on this owner while copying. Copy the backup off-host and retain its trusted receipt separately. On the replacement host, call `restoreCatalogJournal(backup, freshPath, receipt.sha256)` or `bin/vindb journal-catalog-restore BACKUP FRESH_PATH SHA256`. It verifies the exact digest and replays the copy before publishing it. Check the returned revision against the trusted receipt.
+
+This is a recovery primitive for self-hosters, not continuous replication or automatic failover. Before routing writers to the copy, make sure the old instance can no longer accept writes. Anything acknowledged after the backup revision is not on that copy. Do not put writable journals on a shared network filesystem to try to bypass this limitation.
+
+### Measured on a two-collection fixture
+
+Run `node benchmarks/catalog-journal.ts` after building the engine. The fixture inserts 10,000 generated records, then applies 32 batches of eight small patches. On an M3 Pro (Node 25.2.1, Go 1.24.4):
+
+| Workload | One J6 catalog | Two independent J2 journals |
+| --- | ---: | ---: |
+| Inserts sharing a policy value | 446,172 B | 3,343,655 B |
+| Patch tail, same fixture | 4,928 B | 87,780 B |
+| Inserts with per-record policy values (`--diverse`) | 3,626,042 B | 3,626,435 B |
+
+Warm single-ID lookups through the TypeScript API, including local stdio and JSON, had median times of 20.1–20.3 µs for J6 and 19.7–20.0 µs for J2 across three shared-policy runs. One 64-ID batch spanning both collections took a median 240–244 µs in those runs. The two J2 files are only a size and point-read reference: their writes do not form one atomic transaction. Shared-value savings depend on the data; the diverse case had essentially none on insert.
