@@ -1,0 +1,1330 @@
+{
+  "baseline": "9bcfcd46cebdac38ecc9d05da557616315be60a9",
+  "candidate": "0c1063c1a8f059eec400f6c49d3053af7b54568d",
+  "control": false,
+  "node": "v24.24.0",
+  "os": "linux",
+  "kernel": "6.18.64",
+  "arch": "x64",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "goThreads": "2",
+  "scope": "warm OS cache after native verification, synthetic datasets, complete immutable snapshots",
+  "legacy": {
+    "bytes": 1507615,
+    "fileSHA256": "f750839a0f67c329e826f58fab527ff253f1f0da7bbf0b6a5e17ec3d30b21a8b",
+    "rowSHA256": "d9e23edab200fa7d5b1e918cbd83167e2b3a9f78c6616aec6863d1cad8573376",
+    "crossReadVerified": true
+  },
+  "cli": {
+    "rows": 4,
+    "sha256": "b40aaebe111648d93680049a19e7424f16b66651d62063cc69d80f576c8ed101",
+    "numericStringIDs": true,
+    "nullVsAbsent": true,
+    "truncatedRejected": true,
+    "priorReaderRejected": true,
+    "destinationPreserved": true,
+    "persistentRepliesVerified": true
+  },
+  "workloads": [
+    {
+      "kind": "regular",
+      "rows": 12288,
+      "inputBytes": 1800192,
+      "trials": [
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 0,
+          "bytes": 1715156,
+          "buildMs": 588.576092,
+          "verifyMs": 55.03316300000006,
+          "exportMs": 52.71303400000011,
+          "exportBytes": 1800192,
+          "sha256": "f6345a9ca0026113de4c86f5ebf52bcabed76fa224b8999681998bb8d4562e54",
+          "build": {
+            "bytes": 1715156,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 159.13602600000002,
+              "importMs": 21.448571,
+              "openMs": 0.8437020000000075,
+              "firstMs": 2.0749679999999984
+            },
+            {
+              "kind": "sample",
+              "wallMs": 147.985995,
+              "importMs": 25.368493,
+              "openMs": 1.0233329999999938,
+              "firstMs": 2.7732420000000104
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 8.57199999995828,
+              "p95": 21.502000000054977,
+              "p99": 74.04199999996308
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 5.357999999887397,
+              "p95": 16.665000000102737,
+              "p99": 41.94299999994655
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 0,
+          "bytes": 931600,
+          "buildMs": 274.00635599999987,
+          "verifyMs": 141.24418300000002,
+          "exportMs": 129.4642870000007,
+          "exportBytes": 1800192,
+          "sha256": "f6345a9ca0026113de4c86f5ebf52bcabed76fa224b8999681998bb8d4562e54",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 931600,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 12,
+            "literalLeaves": 0,
+            "routePages": 0,
+            "routeBytes": 0,
+            "manifestBytes": 673,
+            "denseIDs": true
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 145.26579700000002,
+              "importMs": 23.764202999999995,
+              "openMs": 5.116874999999993,
+              "firstMs": 1.4529310000000066
+            },
+            {
+              "kind": "sample",
+              "wallMs": 171.87174000000005,
+              "importMs": 26.389402000000004,
+              "openMs": 5.55182099999999,
+              "firstMs": 1.389555999999999
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 64.28700000014942,
+              "p95": 742.0790000001034,
+              "p99": 1648.1750000002648
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 52.72899999999936,
+              "p95": 745.3720000003159,
+              "p99": 1063.513999999941
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 1,
+          "bytes": 931600,
+          "buildMs": 215.83711800000037,
+          "verifyMs": 228.40333100000043,
+          "exportMs": 121.30552200000056,
+          "exportBytes": 1800192,
+          "sha256": "f6345a9ca0026113de4c86f5ebf52bcabed76fa224b8999681998bb8d4562e54",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 931600,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 12,
+            "literalLeaves": 0,
+            "routePages": 0,
+            "routeBytes": 0,
+            "manifestBytes": 673,
+            "denseIDs": true
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 141.559029,
+              "importMs": 19.773173999999997,
+              "openMs": 4.933869999999999,
+              "firstMs": 1.180657999999994
+            },
+            {
+              "kind": "sample",
+              "wallMs": 174.5742390000005,
+              "importMs": 41.53194499999999,
+              "openMs": 6.106224999999995,
+              "firstMs": 1.5146709999999928
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 65.91900000057649,
+              "p95": 776.4590000006137,
+              "p99": 1087.4370000001363
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 65.27800000003481,
+              "p95": 941.237000000001,
+              "p99": 2002.6159999997617
+            }
+          }
+        },
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 1,
+          "bytes": 1715156,
+          "buildMs": 260.3500469999999,
+          "verifyMs": 47.77940699999999,
+          "exportMs": 72.89844900000026,
+          "exportBytes": 1800192,
+          "sha256": "f6345a9ca0026113de4c86f5ebf52bcabed76fa224b8999681998bb8d4562e54",
+          "build": {
+            "bytes": 1715156,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 146.40320200000042,
+              "importMs": 23.51587500000001,
+              "openMs": 1.1075899999999876,
+              "firstMs": 2.7014540000000125
+            },
+            {
+              "kind": "sample",
+              "wallMs": 144.51413200000025,
+              "importMs": 21.994190000000003,
+              "openMs": 0.7951289999999887,
+              "firstMs": 2.038934999999995
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 4.806999999345862,
+              "p95": 14.822999999523745,
+              "p99": 30.936999999539694
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 6.9500000008702045,
+              "p95": 19.940000000133296,
+              "p99": 46.70099999930244
+            }
+          }
+        },
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 2,
+          "bytes": 1715156,
+          "buildMs": 229.8009149999998,
+          "verifyMs": 45.4186320000008,
+          "exportMs": 55.44984999999906,
+          "exportBytes": 1800192,
+          "sha256": "f6345a9ca0026113de4c86f5ebf52bcabed76fa224b8999681998bb8d4562e54",
+          "build": {
+            "bytes": 1715156,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 140.07020100000045,
+              "importMs": 21.881890999999996,
+              "openMs": 0.7602069999999941,
+              "firstMs": 2.0047639999999944
+            },
+            {
+              "kind": "sample",
+              "wallMs": 180.70186399999875,
+              "importMs": 30.757907000000017,
+              "openMs": 0.7882089999999948,
+              "firstMs": 2.0032010000000184
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 12.898999999379157,
+              "p95": 121.34300000070652,
+              "p99": 322.67700000011246
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 4.677000000810949,
+              "p95": 14.722999998411979,
+              "p99": 92.19900000061898
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 2,
+          "bytes": 931600,
+          "buildMs": 219.97685499999898,
+          "verifyMs": 130.59510200000113,
+          "exportMs": 124.38387300000068,
+          "exportBytes": 1800192,
+          "sha256": "f6345a9ca0026113de4c86f5ebf52bcabed76fa224b8999681998bb8d4562e54",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 931600,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 12,
+            "literalLeaves": 0,
+            "routePages": 0,
+            "routeBytes": 0,
+            "manifestBytes": 673,
+            "denseIDs": true
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 165.7365890000001,
+              "importMs": 20.581728999999996,
+              "openMs": 7.163683999999989,
+              "firstMs": 1.920106000000004
+            },
+            {
+              "kind": "sample",
+              "wallMs": 133.82074199999988,
+              "importMs": 22.784650999999997,
+              "openMs": 5.384070000000008,
+              "firstMs": 1.2909170000000074
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 57.586999999330146,
+              "p95": 704.8530000010942,
+              "p99": 956.372000000556
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 52.16900000050373,
+              "p95": 757.7730000011798,
+              "p99": 901.7199999998411
+            }
+          }
+        }
+      ]
+    },
+    {
+      "kind": "scattered",
+      "rows": 12288,
+      "inputBytes": 1800192,
+      "trials": [
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 0,
+          "bytes": 1714144,
+          "buildMs": 285.9839810000012,
+          "verifyMs": 55.64453500000127,
+          "exportMs": 59.90946500000064,
+          "exportBytes": 1800192,
+          "sha256": "6caff26d49054f94ae5fb768b1da93f596c4806d60d8052834f782334cb89d14",
+          "build": {
+            "bytes": 1714144,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 137.26336099999935,
+              "importMs": 20.718407000000013,
+              "openMs": 0.8777929999999969,
+              "firstMs": 2.5777259999999984
+            },
+            {
+              "kind": "sample",
+              "wallMs": 143.60528700000032,
+              "importMs": 24.019660000000002,
+              "openMs": 1.0368940000000038,
+              "firstMs": 2.7537920000000042
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 4.286000001229695,
+              "p95": 14.521999999487889,
+              "p99": 28.924000000188244
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 3.8560000011784723,
+              "p95": 14.0110000011191,
+              "p99": 29.714999998759595
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 0,
+          "bytes": 1135622,
+          "buildMs": 225.70712300000014,
+          "verifyMs": 162.69117299999925,
+          "exportMs": 135.1718179999989,
+          "exportBytes": 1800192,
+          "sha256": "6caff26d49054f94ae5fb768b1da93f596c4806d60d8052834f782334cb89d14",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 1135622,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 12,
+            "literalLeaves": 0,
+            "routePages": 3,
+            "routeBytes": 147456,
+            "manifestBytes": 829,
+            "denseIDs": false
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 135.97142200000053,
+              "importMs": 19.92663300000001,
+              "openMs": 9.352135000000004,
+              "firstMs": 1.6081649999999996
+            },
+            {
+              "kind": "sample",
+              "wallMs": 138.11587599999984,
+              "importMs": 19.588693000000006,
+              "openMs": 4.412672999999998,
+              "firstMs": 1.137164999999996
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 49.03399999966496,
+              "p95": 747.3360000003595,
+              "p99": 951.9700000000739
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 63.92700000105833,
+              "p95": 776.2099999999919,
+              "p99": 1209.844000000885
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 1,
+          "bytes": 1135622,
+          "buildMs": 206.71659499999987,
+          "verifyMs": 131.9029589999991,
+          "exportMs": 127.25344899999982,
+          "exportBytes": 1800192,
+          "sha256": "6caff26d49054f94ae5fb768b1da93f596c4806d60d8052834f782334cb89d14",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 1135622,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 12,
+            "literalLeaves": 0,
+            "routePages": 3,
+            "routeBytes": 147456,
+            "manifestBytes": 829,
+            "denseIDs": false
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 183.44176399999924,
+              "importMs": 33.458511000000016,
+              "openMs": 5.706995000000006,
+              "firstMs": 1.6499170000000163
+            },
+            {
+              "kind": "sample",
+              "wallMs": 152.21707599999718,
+              "importMs": 24.787250999999998,
+              "openMs": 5.387733000000011,
+              "firstMs": 1.3645980000000009
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 67.84200000038254,
+              "p95": 819.8659999980009,
+              "p99": 1716.8490000003658
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 50.47700000068289,
+              "p95": 743.7509999981557,
+              "p99": 927.7989999973215
+            }
+          }
+        },
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 1,
+          "bytes": 1714144,
+          "buildMs": 277.2068819999986,
+          "verifyMs": 44.696539000000485,
+          "exportMs": 48.10812600000281,
+          "exportBytes": 1800192,
+          "sha256": "6caff26d49054f94ae5fb768b1da93f596c4806d60d8052834f782334cb89d14",
+          "build": {
+            "bytes": 1714144,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 147.42785599999843,
+              "importMs": 19.992012000000003,
+              "openMs": 0.919044999999997,
+              "firstMs": 2.2391350000000045
+            },
+            {
+              "kind": "sample",
+              "wallMs": 272.67759899999874,
+              "importMs": 27.145387,
+              "openMs": 1.0772039999999947,
+              "firstMs": 2.631647000000015
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 4.327000002376735,
+              "p95": 14.39100000061444,
+              "p99": 51.697999999305466
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 4.355999997642357,
+              "p95": 14.592000003176508,
+              "p99": 36.43499999816413
+            }
+          }
+        },
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 2,
+          "bytes": 1714144,
+          "buildMs": 294.75408799999786,
+          "verifyMs": 44.767047999997885,
+          "exportMs": 59.64736400000038,
+          "exportBytes": 1800192,
+          "sha256": "6caff26d49054f94ae5fb768b1da93f596c4806d60d8052834f782334cb89d14",
+          "build": {
+            "bytes": 1714144,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 149.4692789999972,
+              "importMs": 18.782669999999996,
+              "openMs": 0.8680090000000007,
+              "firstMs": 2.015388999999999
+            },
+            {
+              "kind": "sample",
+              "wallMs": 142.68050700000094,
+              "importMs": 27.338178999999997,
+              "openMs": 0.9560219999999902,
+              "firstMs": 2.4216920000000073
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 8.383000000321772,
+              "p95": 21.521999999094987,
+              "p99": 48.95400000168593
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 5.38800000140327,
+              "p95": 17.70599999872502,
+              "p99": 30.045999999856576
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 2,
+          "bytes": 1135622,
+          "buildMs": 180.59074699999837,
+          "verifyMs": 149.7384200000015,
+          "exportMs": 132.6963450000003,
+          "exportBytes": 1800192,
+          "sha256": "6caff26d49054f94ae5fb768b1da93f596c4806d60d8052834f782334cb89d14",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 1135622,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 12,
+            "literalLeaves": 0,
+            "routePages": 3,
+            "routeBytes": 147456,
+            "manifestBytes": 829,
+            "denseIDs": false
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 179.4030469999998,
+              "importMs": 26.36988000000001,
+              "openMs": 6.338497000000018,
+              "firstMs": 1.6435979999999972
+            },
+            {
+              "kind": "sample",
+              "wallMs": 175.85880299999917,
+              "importMs": 27.412526,
+              "openMs": 7.225936000000004,
+              "firstMs": 1.2931199999999876
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 72.51000000178465,
+              "p95": 854.9800000000687,
+              "p99": 1619.3810000004305
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 51.618000001326436,
+              "p95": 765.0329999996757,
+              "p99": 1756.9189999994705
+            }
+          }
+        }
+      ]
+    },
+    {
+      "kind": "unique",
+      "rows": 12288,
+      "inputBytes": 1800221,
+      "trials": [
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 0,
+          "bytes": 1715156,
+          "buildMs": 288.10741699999926,
+          "verifyMs": 44.06024800000159,
+          "exportMs": 51.256366999998136,
+          "exportBytes": 1800221,
+          "sha256": "1371654fad8e66b8804e03ffc6b1d6e11c9b95404a36a334c9d9a5e34664e70e",
+          "build": {
+            "bytes": 1715156,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 144.23739999999816,
+              "importMs": 24.400019,
+              "openMs": 1.0556119999999964,
+              "firstMs": 2.751218999999992
+            },
+            {
+              "kind": "sample",
+              "wallMs": 155.4101609999998,
+              "importMs": 17.651004,
+              "openMs": 0.7964609999999936,
+              "firstMs": 2.0406069999999943
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 10.306000000127824,
+              "p95": 22.98499999960768,
+              "p99": 46.23900000296999
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 7.13999999788939,
+              "p95": 19.248999997216742,
+              "p99": 33.90099999887752
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 0,
+          "bytes": 1395654,
+          "buildMs": 237.81729700000142,
+          "verifyMs": 164.3180829999983,
+          "exportMs": 134.59793899999931,
+          "exportBytes": 1800221,
+          "sha256": "1371654fad8e66b8804e03ffc6b1d6e11c9b95404a36a334c9d9a5e34664e70e",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 1395654,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 12,
+            "literalLeaves": 0,
+            "routePages": 3,
+            "routeBytes": 147456,
+            "manifestBytes": 829,
+            "denseIDs": false
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 155.8419070000018,
+              "importMs": 24.03496899999999,
+              "openMs": 5.968949999999978,
+              "firstMs": 1.5544329999999889
+            },
+            {
+              "kind": "sample",
+              "wallMs": 136.82306100000278,
+              "importMs": 18.109916,
+              "openMs": 5.722773000000004,
+              "firstMs": 1.439830999999998
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 63.716000000567874,
+              "p95": 750.9520000021439,
+              "p99": 985.0549999973737
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 50.345999999990454,
+              "p95": 742.9009999978007,
+              "p99": 929.1019999982382
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 1,
+          "bytes": 1395654,
+          "buildMs": 173.17066599999816,
+          "verifyMs": 122.89057300000059,
+          "exportMs": 150.47788700000092,
+          "exportBytes": 1800221,
+          "sha256": "1371654fad8e66b8804e03ffc6b1d6e11c9b95404a36a334c9d9a5e34664e70e",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 1395654,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 12,
+            "literalLeaves": 0,
+            "routePages": 3,
+            "routeBytes": 147456,
+            "manifestBytes": 829,
+            "denseIDs": false
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 123.8259739999994,
+              "importMs": 19.074353000000002,
+              "openMs": 5.477686000000006,
+              "firstMs": 1.3825470000000024
+            },
+            {
+              "kind": "sample",
+              "wallMs": 135.1117239999985,
+              "importMs": 20.493674,
+              "openMs": 5.333899000000002,
+              "firstMs": 1.5891179999999991
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 57.72699999943143,
+              "p95": 743.7529999988328,
+              "p99": 1067.0899999968242
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 49.774999999499414,
+              "p95": 680.3660000005038,
+              "p99": 931.0540000005858
+            }
+          }
+        },
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 1,
+          "bytes": 1715156,
+          "buildMs": 217.46901799999978,
+          "verifyMs": 54.40260800000033,
+          "exportMs": 55.02354500000365,
+          "exportBytes": 1800221,
+          "sha256": "1371654fad8e66b8804e03ffc6b1d6e11c9b95404a36a334c9d9a5e34664e70e",
+          "build": {
+            "bytes": 1715156,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 148.1029520000011,
+              "importMs": 27.906423000000004,
+              "openMs": 1.1696539999999942,
+              "firstMs": 7.6958899999999915
+            },
+            {
+              "kind": "sample",
+              "wallMs": 151.26545000000624,
+              "importMs": 24.559055000000015,
+              "openMs": 1.0030830000000037,
+              "firstMs": 2.4924290000000155
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 6.25900000159163,
+              "p95": 16.195000003790483,
+              "p99": 52.850000000034925
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 5.3879999977652915,
+              "p95": 14.240999997127801,
+              "p99": 38.75799999514129
+            }
+          }
+        },
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 2,
+          "bytes": 1715156,
+          "buildMs": 355.1922909999994,
+          "verifyMs": 90.61845999999787,
+          "exportMs": 45.26268500000151,
+          "exportBytes": 1800221,
+          "sha256": "1371654fad8e66b8804e03ffc6b1d6e11c9b95404a36a334c9d9a5e34664e70e",
+          "build": {
+            "bytes": 1715156,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 168.36239699999715,
+              "importMs": 21.48813299999999,
+              "openMs": 0.9076480000000231,
+              "firstMs": 2.143032000000005
+            },
+            {
+              "kind": "sample",
+              "wallMs": 142.50629599999957,
+              "importMs": 24.849663000000007,
+              "openMs": 1.053568999999996,
+              "firstMs": 2.760573000000008
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 6.570000005012844,
+              "p95": 17.787000004318543,
+              "p99": 38.20799999812152
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 5.037999995693099,
+              "p95": 16.373999998904765,
+              "p99": 28.281999999308027
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 2,
+          "bytes": 1395654,
+          "buildMs": 215.6265889999995,
+          "verifyMs": 138.35107000000426,
+          "exportMs": 130.28007100000104,
+          "exportBytes": 1800221,
+          "sha256": "1371654fad8e66b8804e03ffc6b1d6e11c9b95404a36a334c9d9a5e34664e70e",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 1395654,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 12,
+            "literalLeaves": 0,
+            "routePages": 3,
+            "routeBytes": 147456,
+            "manifestBytes": 829,
+            "denseIDs": false
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 150.09130399999412,
+              "importMs": 23.577464000000006,
+              "openMs": 4.760036999999983,
+              "firstMs": 1.5177779999999927
+            },
+            {
+              "kind": "sample",
+              "wallMs": 148.41804099999717,
+              "importMs": 26.19381,
+              "openMs": 5.299751999999998,
+              "firstMs": 2.032506000000012
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 56.32499999774154,
+              "p95": 790.3720000031171,
+              "p99": 1590.5589999965741
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 49.19400000653695,
+              "p95": 684.4820000042091,
+              "p99": 839.1550000014831
+            }
+          }
+        }
+      ]
+    },
+    {
+      "kind": "mixed",
+      "rows": 12288,
+      "inputBytes": 1647689,
+      "trials": [
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 0,
+          "bytes": 1507615,
+          "buildMs": 242.8575819999969,
+          "verifyMs": 47.61607099999674,
+          "exportMs": 46.961953999998514,
+          "exportBytes": 1647689,
+          "sha256": "d9e23edab200fa7d5b1e918cbd83167e2b3a9f78c6616aec6863d1cad8573376",
+          "build": {
+            "bytes": 1507615,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 147.72590599999967,
+              "importMs": 19.785595,
+              "openMs": 0.7732760000000098,
+              "firstMs": 1.9136159999999904
+            },
+            {
+              "kind": "sample",
+              "wallMs": 177.181783,
+              "importMs": 32.09192200000001,
+              "openMs": 0.9716950000000111,
+              "firstMs": 2.3085810000000038
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 7.761999993817881,
+              "p95": 25.22799999860581,
+              "p99": 60.30100000498351
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 4.59699999919394,
+              "p95": 18.838999996660277,
+              "p99": 39.98000000137836
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 0,
+          "bytes": 1246029,
+          "buildMs": 195.8167839999951,
+          "verifyMs": 114.7938079999949,
+          "exportMs": 161.74982300000556,
+          "exportBytes": 1648634,
+          "sha256": "d9e23edab200fa7d5b1e918cbd83167e2b3a9f78c6616aec6863d1cad8573376",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 1246029,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 11,
+            "literalLeaves": 1,
+            "routePages": 3,
+            "routeBytes": 147456,
+            "manifestBytes": 829,
+            "denseIDs": false
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 152.5908769999951,
+              "importMs": 24.024607000000003,
+              "openMs": 5.111426999999992,
+              "firstMs": 1.7965589999999878
+            },
+            {
+              "kind": "sample",
+              "wallMs": 135.9757679999966,
+              "importMs": 24.455455999999998,
+              "openMs": 4.540617999999995,
+              "firstMs": 1.1821330000000074
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 60.27100000210339,
+              "p95": 838.0830000023707,
+              "p99": 1080.018000000564
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 57.08600000070874,
+              "p95": 845.5849999954808,
+              "p99": 1206.1590000012075
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 1,
+          "bytes": 1246029,
+          "buildMs": 181.01251999999658,
+          "verifyMs": 137.80452199999854,
+          "exportMs": 370.49508600000263,
+          "exportBytes": 1648634,
+          "sha256": "d9e23edab200fa7d5b1e918cbd83167e2b3a9f78c6616aec6863d1cad8573376",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 1246029,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 11,
+            "literalLeaves": 1,
+            "routePages": 3,
+            "routeBytes": 147456,
+            "manifestBytes": 829,
+            "denseIDs": false
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 139.005127000004,
+              "importMs": 22.068947999999992,
+              "openMs": 5.279791999999986,
+              "firstMs": 1.4565560000000062
+            },
+            {
+              "kind": "sample",
+              "wallMs": 147.4489440000034,
+              "importMs": 24.966216000000003,
+              "openMs": 6.139206999999999,
+              "firstMs": 1.3456290000000024
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 64.48699999600649,
+              "p95": 839.2650000023423,
+              "p99": 1058.6610000027576
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 49.08399999840185,
+              "p95": 830.4619999980787,
+              "p99": 1119.5980000047712
+            }
+          }
+        },
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 1,
+          "bytes": 1507615,
+          "buildMs": 228.41975300000195,
+          "verifyMs": 39.68841899999825,
+          "exportMs": 66.27056299999822,
+          "exportBytes": 1647689,
+          "sha256": "d9e23edab200fa7d5b1e918cbd83167e2b3a9f78c6616aec6863d1cad8573376",
+          "build": {
+            "bytes": 1507615,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 160.29723699999886,
+              "importMs": 22.96318099999999,
+              "openMs": 0.929111000000006,
+              "firstMs": 2.280046000000027
+            },
+            {
+              "kind": "sample",
+              "wallMs": 157.48589499999798,
+              "importMs": 18.490679999999998,
+              "openMs": 0.7570010000000025,
+              "firstMs": 1.841425000000001
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 4.407000000355765,
+              "p95": 18.29800000268733,
+              "p99": 29.424000000290107
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 4.29699999949662,
+              "p95": 17.346000000543427,
+              "p99": 28.93400000175461
+            }
+          }
+        },
+        {
+          "lane": "legacy",
+          "transport": "TypeScript in-process P5",
+          "trial": 2,
+          "bytes": 1507615,
+          "buildMs": 292.4310869999972,
+          "verifyMs": 45.64566800000466,
+          "exportMs": 45.488860999997996,
+          "exportBytes": 1647689,
+          "sha256": "d9e23edab200fa7d5b1e918cbd83167e2b3a9f78c6616aec6863d1cad8573376",
+          "build": {
+            "bytes": 1507615,
+            "collections": 1,
+            "records": 12288,
+            "segments": 1
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 147.03327100000024,
+              "importMs": 24.727439000000004,
+              "openMs": 0.7737559999999917,
+              "firstMs": 2.0693490000000025
+            },
+            {
+              "kind": "sample",
+              "wallMs": 128.41778299999714,
+              "importMs": 18.388734999999997,
+              "openMs": 0.7596749999999872,
+              "firstMs": 2.3209889999999973
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 4.536000000371132,
+              "p95": 16.404999994847458,
+              "p99": 57.185999998182524
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 3.095000000030268,
+              "p95": 13.741000002482906,
+              "p99": 37.527000000409316
+            }
+          }
+        },
+        {
+          "lane": "pattern",
+          "transport": "TypeScript API, persistent Go worker over stdio",
+          "trial": 2,
+          "bytes": 1246029,
+          "buildMs": 216.13815700000123,
+          "verifyMs": 148.77926199999638,
+          "exportMs": 190.21091799999704,
+          "exportBytes": 1648634,
+          "sha256": "d9e23edab200fa7d5b1e918cbd83167e2b3a9f78c6616aec6863d1cad8573376",
+          "build": {
+            "collections": 1,
+            "records": 12288,
+            "bytes": 1246029,
+            "collection": "Records",
+            "idField": "id",
+            "leaves": 12,
+            "patternLeaves": 11,
+            "literalLeaves": 1,
+            "routePages": 3,
+            "routeBytes": 147456,
+            "manifestBytes": 829,
+            "denseIDs": false
+          },
+          "firstProcess": [
+            {
+              "kind": "row",
+              "wallMs": 149.3267879999985,
+              "importMs": 25.664111000000005,
+              "openMs": 5.782094000000015,
+              "firstMs": 2.2832819999999856
+            },
+            {
+              "kind": "sample",
+              "wallMs": 230.45792500000243,
+              "importMs": 26.907206000000002,
+              "openMs": 6.203187999999983,
+              "firstMs": 1.8819469999999967
+            }
+          ],
+          "warmRow": {
+            "queries": 2048,
+            "us": {
+              "p50": 63.09499999770196,
+              "p95": 883.1109999955515,
+              "p99": 2206.8059999946854
+            }
+          },
+          "warmField": {
+            "queries": 2048,
+            "us": {
+              "p50": 67.0209999952931,
+              "p95": 892.7960000000894,
+              "p99": 1284.2649999947753
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -61,3 +61,19 @@ After `npm run build:engine`, run `node benchmarks/read-path.ts` for a fully war
 | SQLite TypeScript, one ID | 7.54 µs |
 
 The pure Go figure excludes query serialization and IPC, so it is diagnostic, not a direct contest. A batch favors throughput; an individual caller waits for the full batch. Do not compare amortized batch throughput to single-request latency as a speedup claim across engines. Not a MongoDB comparison.
+
+## Ordered-leaf snapshot preview
+
+Build both engines before comparing their actual public readers:
+
+```sh
+GOMAXPROCS=2 node benchmarks/ordered-leaf-paired.ts /path/to/p5 /path/to/pattern 12288 3
+```
+
+The runner builds and counts the entire snapshot, including indexes, then times native verification and export separately. Each fresh-process sample splits Node import, reader open, first read and total elapsed time. The long-lived row and field samples each issue the same 2,048 seeded IDs after warming the same handle. The P5 field result comes from reading the row and projecting the requested field; the pattern reader requests that field directly. P5 reads in the Node process; the pattern API sends requests to a persistent Go process over stdio. This is an application-level comparison, not a ranking of the two decoding kernels.
+
+The synthetic fixtures cover dense regular IDs, scattered IDs with mostly regular values and exceptions, unrelated SHA-256-derived values of comparable widths, and mixed typed values. The runner checks all exported rows, source order in the new format, exact typed IDs and field presence. It also checks the published CLI, requires the default P5 output to remain byte-identical, and reads that file with the candidate.
+
+The first pilot used P5 from `9eea22f` (the benchmark checkout differs only in benchmark files) and an isolated frozen pattern implementation `0c1063c` with eight active leaves. Both readers ran on the same shared Linux x64 host with a warm OS cache. The [4,097-row run](performance-candidate-results/ordered-leaf-public-4097-linux.json) and the [12,288-row run](performance-candidate-results/ordered-leaf-public-12288-linux.json) completed three alternating-order trials per fixture. At 12,288 rows the new file was 46% smaller for regular, 34% for scattered, 19% for unique and 17% for mixed records (rounded). These sizes include both row and routing data; the unique-data result does not establish discovery of random patterns.
+
+This version did not beat P5 for steady-state latency. With 4,097 rows (five leaves) the median of trial warm field p95s was 44–61 µs across the four pattern workloads versus 2.9–3.9 µs for P5. At 12,288 rows (12 leaves), it was 684–846 µs versus 14.6–17.4 µs. The old pattern cache has eight slots, so even warming the handle leaves misses on the larger fixtures. Both runs verified every result, but neither establishes cache-cold, mutable database, or 200-million-row performance.
