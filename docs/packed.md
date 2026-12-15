@@ -121,7 +121,7 @@ The file occupied 2,977,130 bytes including the index; its protected archive was
 
 ## Automatic formula blocks (prototype)
 
-The prototype in `engine/internal/formulablock` accepts a full integer column block. It tries constant, linear and quadratic formulas from three short runs, using up to 24 samples per distinct candidate to discard weak fits. It then checks each value in a surviving candidate. Keep the formula only when it saves space after counting the header and exact exceptions. Otherwise use raw values or subtract the block minimum and bit-pack the differences. A point read computes just the requested value and checks a small sorted list of exceptions.
+The prototype in `engine/internal/formulablock` accepts a full integer column block. It tries constant, linear and quadratic formulas from three short runs, using up to 24 samples per distinct candidate to discard weak fits. It then checks each value in a surviving candidate. Keep the formula only when it saves space after counting the header and exact exceptions. It also checks exact repeating motifs, with or without a fixed drift per cycle, and exact multiplicative recurrences modulo 2⁶⁴. Otherwise use raw values or subtract the block minimum and bit-pack the differences. A point read computes just the requested value and checks a small sorted list of exceptions.
 
 Measured on 1,024-value synthetic blocks, including headers:
 
@@ -134,7 +134,21 @@ Measured on 1,024-value synthetic blocks, including headers:
 
 On an Apple M3 Pro, the median of three local encoder runs was 1.82 µs per random block with detection and 1.69 µs without it. These compare memory-only kernels, not import or disk-read times. The delta numbers are an estimate for one simple encoding, not a Parquet or other engine result. [Parquet's delta encoding](https://parquet.apache.org/docs/file-format/data-pages/encodings/) can use different bit widths across miniblocks.
 
-Run `cd engine && go test -v ./internal/formulablock && go test ./internal/formulablock -run '^$' -bench BenchmarkDetector -benchmem`. The current prototype does not alter any VinDB or VDON file format. It does not fit floating-point data, promise monotonic ranges, or expose a reader for foreign encoded bytes. Test real coordinate and field arrays, floating-point bit identity, and competing compressed formats before integrating it.
+Run `cd engine && go test -v ./internal/formulablock && go test ./internal/formulablock -run '^$' -bench BenchmarkDetector -benchmem`. The current prototype does not alter any VinDB or VDON file format. It does not fit floating-point data, promise monotonic ranges, or expose a public stable reader for external artifacts. Test real coordinate and field arrays, floating-point bit identity, and competing compressed formats before integrating it.
+
+### Repeating and multiplicative patterns
+
+A period of two to 32 stores one cycle and an optional drift value. The reader uses the position within that cycle and the index of the cycle. The geometric mode stores a base and multiplier and uses repeated squaring for a direct point read over a block of at most 1,024 rows. Multiplication wraps modulo 2⁶⁴; it is not floating-point exponentiation and does not accept a prime-modulus recurrence as a match. The geometric payload must be at least twice as small as the current best option to justify its extra read work.
+
+Both modes reject nonmatches using a small fixed set of checks before verifying every value, and neither accepts exceptions. The experimental bytes can be copied out and reopened with bounds checks. There is no checksum or version marker in those isolated bytes, and no change to the published VDON or VinDB file formats.
+
+| 1,024 generated values | Raw/bitpack | Detected |
+| --- | ---: | ---: |
+| Repeating seven-slot calendar | 1,164 B | 68 B |
+| Four-slot motif plus fixed drift | 8,195 B | 44 B |
+| Exact multiplicative sequence with wrap | 8,195 B | 19 B |
+
+On an M3 Pro, synthetic point reads were about 2.34 ns for the calendar motif versus 4.51 ns for its bit-packed baseline; geometric reads were 5.75 ns versus 2.04 ns raw. Full-width noise stayed raw at 8,195 B, with a small encode cost for rejection (single-machine measurements, not database queries). Run `go test ./internal/formulablock -run TestNewPatterns -v` and `go test ./internal/formulablock -run '^$' -bench BenchmarkNewPatterns -count=3` from `engine`.
 
 ### NOAA sea-surface temperature: real grid, mixed result
 
