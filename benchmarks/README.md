@@ -64,17 +64,23 @@ The pure Go figure excludes query serialization and IPC, so it is diagnostic, no
 
 ## Ordered-leaf snapshot preview
 
-Build both engines before comparing their actual public readers:
+From the root of a fresh VinDB clone, compare the historical P5 engine with the checked-out pattern engine:
 
 ```sh
-GOMAXPROCS=2 node benchmarks/ordered-leaf-paired.ts /path/to/p5 /path/to/pattern 12288 3
+git worktree add --detach ../vindb-p5-baseline 98d2f0238473110304e3c8f08ac06ae8d901d3b2
+(cd ../vindb-p5-baseline && npm run build:engine)
+npm run build:engine
+GOMAXPROCS=2 node benchmarks/ordered-leaf-paired.ts --smoke ../vindb-p5-baseline .
+GOMAXPROCS=2 node benchmarks/ordered-leaf-paired.ts ../vindb-p5-baseline . 12288 3
 ```
+
+This compares the current pattern implementation, not the frozen historical candidates below. Record the candidate checkout's commit alongside any new result.
 
 The runner builds and counts the entire snapshot, including indexes, then times native verification and export separately. Each fresh-process sample splits Node import, reader open, first read and total elapsed time. The long-lived row and field samples each issue the same 2,048 seeded IDs after warming the same handle. The P5 field result comes from reading the row and projecting the requested field; the pattern reader requests that field directly. P5 reads in the Node process; the pattern API sends requests to a persistent Go process over stdio. This is an application-level comparison, not a ranking of the two decoding kernels.
 
 The synthetic fixtures cover dense regular IDs, scattered IDs with mostly regular values and exceptions, unrelated SHA-256-derived values of comparable widths, and mixed typed values. The runner checks all exported rows, source order in the new format, exact typed IDs and field presence. It also checks the published CLI, requires the default P5 output to remain byte-identical, and reads that file with the candidate.
 
-The first pilot used P5 from `9eea22f` (the benchmark checkout differs only in benchmark files) and an isolated frozen pattern implementation `0c1063c` with eight active leaves. Both readers ran on the same shared Linux x64 host with a warm OS cache. The [4,097-row run](performance-candidate-results/ordered-leaf-public-4097-linux.json) and the [12,288-row run](performance-candidate-results/ordered-leaf-public-12288-linux.json) completed three alternating-order trials per fixture. At 12,288 rows the new file was 46% smaller for regular, 34% for scattered, 19% for unique and 17% for mixed records (rounded). These sizes include both row and routing data; the unique-data result does not establish discovery of random patterns.
+The first pilot used P5 from `9eea22f` (the same source tree is reachable as `98d2f023`; the benchmark checkout differs only in benchmark files) and an isolated frozen pattern implementation `0c1063c` with eight active leaves. Both readers ran on the same shared Linux x64 host with a warm OS cache. The [4,097-row run](performance-candidate-results/ordered-leaf-public-4097-linux.json) and the [12,288-row run](performance-candidate-results/ordered-leaf-public-12288-linux.json) completed three alternating-order trials per fixture. At 12,288 rows the new file was 46% smaller for regular, 34% for scattered, 19% for unique and 17% for mixed records (rounded). These sizes include both row and routing data; the unique-data result does not establish discovery of random patterns.
 
 This version did not beat P5 for steady-state latency. With 4,097 rows (five leaves) the median of trial warm field p95s was 44–61 µs across the four pattern workloads versus 2.9–3.9 µs for P5. At 12,288 rows (12 leaves), it was 684–846 µs versus 14.6–17.4 µs. The old pattern cache has eight slots, so even warming the handle leaves misses on the larger fixtures. Both runs verified every result, but neither establishes cache-cold, mutable database, or 200-million-row performance.
 
@@ -89,7 +95,9 @@ The [64-slot candidate run](performance-candidate-results/ordered-leaf-tuned-122
 
 In this run pattern file builds were faster, but standalone verification and export were slower. The first verified read after opening was faster, but the native worker took longer to start, so this is not a first-result latency win. The single-field path remains slower than in-process P5. Later changes to other entry points were not part of this comparison.
 
-To isolate the cache change from format and transport, compare `d9dbe5c` with `0a5ad11`:
+The original pattern commits `0c1063c`, `d9dbe5c` and `0a5ad11` are not reachable from the public default branch. They identify the historical runs; a fresh clone does not provide those checkouts. Do not substitute the current pattern engine and treat it as an exact reproduction.
+
+If you already have the original sources, isolate the cache change from format and transport by comparing `d9dbe5c` with `0a5ad11`:
 
 ```sh
 GOMAXPROCS=2 node benchmarks/ordered-leaf-paired.ts --cache-pair /path/to/d9dbe5c /path/to/0a5ad11 12288 3
